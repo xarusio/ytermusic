@@ -87,6 +87,10 @@ impl PlayerState {
         self.current = self.current.saturating_add_signed(n);
     }
 
+    pub fn reset_streamed(&mut self) {
+        self.streamed = None;
+    }
+
     pub fn is_current_download_failed(&self) -> bool {
         self.current()
             .as_ref()

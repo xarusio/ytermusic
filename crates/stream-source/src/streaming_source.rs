@@ -145,7 +145,7 @@ impl Iterator for StreamingSource {
             }
             // Chunks hold whole frames, so the silence starts on a frame boundary.
             Err(TryRecvError::Empty) => {
-                self.silence = self.channels - 1;
+                self.silence = self.channels.saturating_sub(1);
                 Some(0.0)
             }
             Err(TryRecvError::Disconnected) => None,

@@ -21,42 +21,47 @@ mod string_utils;
 
 pub use json_extractor::YoutubeMusicVideoRef;
 
+pub const YT_USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+
 pub type Result<T> = std::result::Result<T, YoutubeMusicError>;
 
 const YTM_DOMAIN: &str = "https://music.youtube.com";
 
-#[cfg(test)]
-fn get_headers() -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    let file = std::fs::read_to_string("../headers.txt").unwrap();
-    for header in file.lines() {
-        if header.trim().is_empty() {
+pub fn extract_sapisid(cookies: &str) -> Option<&str> {
+    let mut secure_3p = None;
+    for part in cookies.split(';') {
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let value = value.trim();
+        if value.is_empty() {
             continue;
         }
-        let (key, value) = header.split_once(": ").unwrap();
-        headers.insert(
-            match key {
-                "Cookie" => reqwest::header::COOKIE,
-                "User-Agent" => reqwest::header::USER_AGENT,
-                _ => {
-                    println!("Unknown header key: {}", key);
-                    continue;
-                }
-            },
-            value.parse().unwrap(),
-        );
+        if name == "SAPISID" {
+            return Some(value);
+        }
+        if name == "__Secure-3PAPISID" && secure_3p.is_none() {
+            secure_3p = Some(value);
+        }
     }
-    headers
+    secure_3p
+}
+
+#[cfg(test)]
+fn get_headers() -> HeaderMap {
+    let file = std::fs::read_to_string("../headers.txt").unwrap();
+    parse_headers_str(&file).unwrap()
 }
 
 #[cfg(test)]
 fn get_account_id() -> Option<String> {
     let file = std::fs::read_to_string("../account_id.txt").unwrap();
-    let account_id = match std::fs::read_to_string(file) {
+    match std::fs::read_to_string(file) {
         Ok(id) => Some(id),
         Err(_) => None,
-    };
-    return account_id;
+    }
 }
 
 #[test]
@@ -123,56 +128,62 @@ pub struct YoutubeMusicInstance {
     client: reqwest::Client,
 }
 
+pub fn parse_headers_str(content: &str) -> Result<HeaderMap> {
+    let mut headers = HeaderMap::new();
+    for header in content.lines() {
+        let header = header.trim();
+        if header.is_empty() {
+            continue;
+        }
+        if let Some((key, value)) = header.split_once(':') {
+            let value = value.trim();
+            let header_name = match key.trim().to_ascii_lowercase().as_str() {
+                "cookie" => reqwest::header::COOKIE,
+                "user-agent" => reqwest::header::USER_AGENT,
+                "x-goog-authuser" => HeaderName::from_static("x-goog-authuser"),
+                _ => {
+                    #[cfg(test)]
+                    println!("Unknown header key: {key}");
+                    continue;
+                }
+            };
+            let header_value =
+                HeaderValue::from_str(value).map_err(|_| YoutubeMusicError::InvalidHeaders)?;
+            headers.insert(header_name, header_value);
+        }
+    }
+    if !headers.contains_key(reqwest::header::COOKIE) {
+        return Err(YoutubeMusicError::InvalidHeaders);
+    }
+    if !headers.contains_key(reqwest::header::USER_AGENT) {
+        headers.insert(reqwest::header::USER_AGENT, YT_USER_AGENT.parse().unwrap());
+    }
+    Ok(headers)
+}
+
+fn read_account_id_near(path: &Path) -> Option<String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let account_path = parent.join("account_id.txt");
+    std::fs::read_to_string(account_path).ok().and_then(|id| {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
 impl YoutubeMusicInstance {
     pub async fn from_header_file(path: &Path) -> Result<Self> {
-        let mut headers = HeaderMap::new();
-        for header in tokio::fs::read_to_string(path)
+        let content = tokio::fs::read_to_string(path)
             .await
-            .map_err(YoutubeMusicError::IoError)?
-            .lines()
-        {
-            if let Some((key, value)) = header.split_once(": ") {
-                headers.insert(
-                    match key.to_lowercase().as_str() {
-                        "cookie" => reqwest::header::COOKIE,
-                        "user-agent" => reqwest::header::USER_AGENT,
-                        _ => {
-                            #[cfg(test)]
-                            println!("Unknown header key: {key}");
-                            continue;
-                        }
-                    },
-                    value.parse().unwrap(),
-                );
-            }
-        }
-        if !headers.contains_key(reqwest::header::COOKIE) {
-            return Err(YoutubeMusicError::InvalidHeaders);
-        }
-        if !headers.contains_key(reqwest::header::USER_AGENT) {
-            headers.insert(
-                reqwest::header::USER_AGENT,
-                "Mozilla/5.0 (X11; Linux x86_64; rv:108.0) Gecko/20100101 Firefox/108.0"
-                    .parse()
-                    .unwrap(),
-            );
-        }
-        let account_path = path
-            .parent()
-            .unwrap_or(Path::new("../"))
-            .join("account_id.txt");
-        let account_id = match tokio::fs::read_to_string(account_path).await {
-            Ok(mut id) => {
-                if id.ends_with("\n") {
-                    id.pop();
-                    if id.ends_with("\r") {
-                        id.pop();
-                    }
-                }
-                Some(id)
-            }
-            Err(_) => None, //don't care if there is no files or nothing in the file
-        };
+            .map_err(YoutubeMusicError::IoError)?;
+        let headers = parse_headers_str(&content)?;
+        let account_id = read_account_id_near(path);
         Self::new(headers, account_id).await
     }
 
@@ -208,10 +219,8 @@ impl YoutubeMusicInstance {
         let cookies = String::from_utf8(cookies_bytes.to_vec())
             .map_err(YoutubeMusicError::InvalidCookie)?
             .to_string();
-        let sapisid = cookies
-            .between("SAPISID=", ";")
-            .ok_or_else(|| YoutubeMusicError::NoSapsidInCookie)?;
-        trace!("Cookies parsed! SAPISID: {}", sapisid);
+        let sapisid = extract_sapisid(&cookies).ok_or(YoutubeMusicError::NoSapsidInCookie)?;
+        trace!("Cookies parsed");
         let innertube_api_key = response
             .between("INNERTUBE_API_KEY\":\"", "\"")
             .ok_or_else(|| YoutubeMusicError::CantFindInnerTubeApiKey(response.to_string()))?;
@@ -601,4 +610,70 @@ pub enum YoutubeMusicError {
     IoError(std::io::Error),
     YoutubeMusicError(Value),
     InvalidHeaders,
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn extract_sapisid_handles_middle_last_and_secure_fallback() {
+        assert_eq!(
+            extract_sapisid("SID=abc; SAPISID=mid123/xyz; HSID=def"),
+            Some("mid123/xyz")
+        );
+        assert_eq!(
+            extract_sapisid("SID=abc; SAPISID=last_no_semi"),
+            Some("last_no_semi")
+        );
+        assert_eq!(
+            extract_sapisid("SID=abc; __Secure-3PAPISID=sec456/uvw; HSID=def"),
+            Some("sec456/uvw")
+        );
+        assert_eq!(extract_sapisid("SID=abc; SAPISID=; HSID=def"), None);
+        assert_eq!(extract_sapisid("SID=abc; HSID=def"), None);
+    }
+
+    #[test]
+    fn parse_headers_str_propagates_authuser_and_defaults_ua() {
+        let raw = "Cookie: SID=1; SAPISID=abc\r\nX-Goog-AuthUser: 1\r\nUnknown-Header: ignored\r\n";
+        let headers = parse_headers_str(raw).unwrap();
+        assert_eq!(headers.get(COOKIE).unwrap(), "SID=1; SAPISID=abc");
+        assert_eq!(headers.get("x-goog-authuser").unwrap(), "1");
+        assert_eq!(headers.get(USER_AGENT).unwrap(), YT_USER_AGENT);
+    }
+
+    #[test]
+    fn parse_headers_str_rejects_missing_cookie_or_invalid_header() {
+        assert!(matches!(
+            parse_headers_str("User-Agent: Test"),
+            Err(YoutubeMusicError::InvalidHeaders)
+        ));
+        assert!(matches!(
+            parse_headers_str("Cookie: bad\x07value"),
+            Err(YoutubeMusicError::InvalidHeaders)
+        ));
+    }
+
+    #[test]
+    fn read_account_id_near_reads_and_trims_temp_file() {
+        let dir = std::env::temp_dir().join(format!("ytpapi2-acct-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let headers_path = dir.join("headers.txt");
+        let acct_path = dir.join("account_id.txt");
+
+        assert_eq!(read_account_id_near(&headers_path), None);
+
+        std::fs::write(&acct_path, "  \r\n").unwrap();
+        assert_eq!(read_account_id_near(&headers_path), None);
+
+        std::fs::write(&acct_path, "1234567890\r\n").unwrap();
+        assert_eq!(
+            read_account_id_near(&headers_path).as_deref(),
+            Some("1234567890")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

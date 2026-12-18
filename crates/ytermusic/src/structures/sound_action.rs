@@ -64,12 +64,14 @@ impl SoundAction {
                 player.list.clear();
                 player.current = 0;
                 player.music_status.clear();
+                player.reset_streamed();
                 player.sink.stop();
             }
             Self::Plus => player.sink.volume_up(),
             Self::Minus => player.sink.volume_down(),
             Self::Next(a) => {
                 player.sink.stop();
+                player.reset_streamed();
 
                 player.set_relative_current(a as _);
             }
@@ -93,6 +95,7 @@ impl SoundAction {
             }
             Self::Previous(a) => {
                 player.set_relative_current(-(a as isize));
+                player.reset_streamed();
                 player.sink.stop();
             }
             Self::RestartPlayer => {
@@ -121,7 +124,9 @@ impl SoundAction {
             }
             Self::DeleteVideoUnary => {
                 let index_list = player.list_selector.get_relative_position();
-                let Some(video) = player.relative_current(index_list).cloned() else { return; };
+                let Some(video) = player.relative_current(index_list).cloned() else {
+                    return;
+                };
                 if matches!(
                     player.music_status.get(&video.video_id), // not sure abt conditions, needs testing
                     Some(
@@ -162,6 +167,7 @@ impl SoundAction {
             }
             Self::ReplaceQueue(videos) => {
                 player.list.truncate(player.current + 1);
+                player.reset_streamed();
                 DOWNLOAD_MANAGER.clean(
                     ShutdownSignal,
                     download_manager_handler(player.soundaction_sender.clone()),
