@@ -51,6 +51,41 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
 	cargo install ytermusic --git https://github.com/ccgauche/ytermusic
 	```
 ## Setup
+
+> [!NOTE]
+> **Why browser cookies instead of Google OAuth 2.0?**
+> Google disabled OAuth 2.0 Bearer tokens on YouTube Music's internal `WEB_REMIX` API endpoints (returning HTTP 400). Using your signed-in browser session gives full access to Home, Supermix, Liked Playlists, Library, Search, and Brand Accounts.
+
+### Automatic Setup (Recommended — no DevTools required)
+
+1. Make sure you are signed in to [https://music.youtube.com](https://music.youtube.com) in your browser (Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Safari, etc.).
+2. Run the interactive login wizard (or pass a browser name directly):
+   ```sh
+   ytermusic --login
+   # Or target a specific browser / profile:
+   ytermusic --login firefox
+   ytermusic --login "chrome:Profile 1"
+   ```
+   This extracts your YouTube Music cookies automatically (using built-in browser extraction with `yt-dlp --cookies-from-browser` fallback), verifies them against YouTube Music, and saves `headers.txt` with owner-only (`0600`) permissions.
+3. Alternatively:
+   - **Auto-load on every startup** via CLI flag or config:
+     ```sh
+     ytermusic --with-auto-cookies        # or --with-auto-cookies firefox
+     ```
+     Or set under `[global]` in `config.toml` (find the path with `ytermusic --files`):
+     ```toml
+     [global]
+     auto_cookies = "auto" # or "firefox", "chrome", "brave", "chrome:Profile 1", etc.
+     ```
+   - **Import from a `cookies.txt` / cURL / headers file**:
+     ```sh
+     ytermusic --import-cookies path/to/cookies.txt
+     ```
+4. If you launch `ytermusic` with no credentials configured, it will prompt you to auto-extract or import cookies right away.
+
+<details>
+<summary>Manual Setup (DevTools fallback)</summary>
+
 > [!IMPORTANT] 
 > If you're using Firefox enable the "Raw" switch so the cookie isn't mangled.
 > ![Firefox Raw Switch](./assets/screenshots/Firefox-Raw-Switch.png "Firefox Raw Switch")
@@ -60,21 +95,29 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
 	2. Open the developer tools (<kbd>F12</kbd> or <kbd>Fn</kbd> + <kbd>F12</kbd>)
 	3. Go to the Network tab
 	4. Find the request to the `music.youtube.com` document `/` page
-	5. Copy the `Cookie` header from the associated response request
-	6. Create a `headers.txt` file in one of the checked [paths](https://docs.rs/directories/latest/directories/struct.ProjectDirs.html#method.config_dir).
-	7. Create an entry like this :
+	5. Copy the `Cookie` header from the associated request (or use *Copy as cURL* and paste it into `ytermusic --login`)
+	6. Create a `headers.txt` file in one of the checked [paths](https://docs.rs/directories/latest/directories/struct.ProjectDirs.html#method.config_dir) (`ytermusic --files` prints the exact path).
+	7. Create an entry like this:
 	```
 	Cookie: <cookie>
 	User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36
 	```
 - Then you can start `ytermusic`
 
+</details>
+
 ### (Optional) Using a brand account
 - If you use a second account for youtube music
   	1. Go to https://myaccount.google.com/
   	2. Switch to your brand account
-  	3. copy the number written in the url, after \b\
-  	4. paste it into a new `account_id.txt` file in the same folder as `headers.txt`
+  	3. Copy the number written in the url, after `\b\`
+  	4. Paste it into a new `account_id.txt` file in the same folder as `headers.txt`
+  	5. If playlists still don't load for your brand account, add the `X-Goog-AuthUser` header to `headers.txt` (usually `0` or `1`, found in the browser Network tab request headers):
+  	   ```
+  	   Cookie: <cookie>
+  	   User-Agent: Mozilla/5.0 (X11; Linux x86_64) ...
+  	   X-Goog-AuthUser: 1
+  	   ```
 
 ## Building from source
 

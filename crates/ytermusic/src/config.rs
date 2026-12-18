@@ -12,7 +12,7 @@ pub enum DownloaderConfig {
     RustyYtdl,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[non_exhaustive]
 pub struct GlobalConfig {
     /// Maximum number of parallel downloads.
@@ -23,6 +23,38 @@ pub struct GlobalConfig {
     pub parallel_downloads: u16,
     #[serde(default)]
     pub downloader: DownloaderConfig,
+    /// Maximum number of playlists fetched from the API at the same time.
+    /// Lower values use less memory but fill the playlist list slower.
+    /// Default value is 4.
+    #[serde(default = "max_concurrent_fetches")]
+    pub max_concurrent_fetches: u16,
+    /// Optional browser name (e.g. "auto", "firefox", "chrome", "chrome:Profile 1")
+    /// to extract YouTube Music cookies from automatically on startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_cookies: Option<String>,
+}
+
+impl GlobalConfig {
+    /// `max_concurrent_fetches`, with 0 falling back to the default.
+    pub fn fetch_limit(&self) -> usize {
+        match self.max_concurrent_fetches {
+            0 => max_concurrent_fetches() as usize,
+            n => n as usize,
+        }
+    }
+}
+
+// Written by hand so a freshly generated config.toml gets 4 parallel downloads.
+// A derived Default would write 0, which disables the download queue.
+impl Default for GlobalConfig {
+    fn default() -> Self {
+        Self {
+            parallel_downloads: parallel_downloads(),
+            downloader: DownloaderConfig::default(),
+            max_concurrent_fetches: max_concurrent_fetches(),
+            auto_cookies: None,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -111,7 +143,13 @@ fn default_error_style() -> Style {
     Style::default().fg(Color::Red)
 }
 
+pub const DEFAULT_PARALLEL_DOWNLOADS: u16 = 4;
+
 fn parallel_downloads() -> u16 {
+    DEFAULT_PARALLEL_DOWNLOADS
+}
+
+fn max_concurrent_fetches() -> u16 {
     4
 }
 
@@ -198,5 +236,36 @@ impl Config {
             Some(config)
         };
         opt().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_enables_parallel_downloads() {
+        let cfg = Config::default();
+        assert_eq!(cfg.global.parallel_downloads, 4);
+        assert_eq!(cfg.global.max_concurrent_fetches, 4);
+        assert_eq!(cfg.global.auto_cookies, None);
+    }
+
+    #[test]
+    fn generated_config_file_keeps_parallel_downloads() {
+        let written = toml::to_string_pretty(&Config::default()).unwrap();
+        let read = toml::from_str::<Config>(&written).unwrap();
+        assert_eq!(read.global.parallel_downloads, 4);
+        assert_eq!(read.global.max_concurrent_fetches, 4);
+        assert_eq!(read.global.auto_cookies, None);
+    }
+
+    #[test]
+    fn config_round_trips_auto_cookies() {
+        let mut cfg = Config::default();
+        cfg.global.auto_cookies = Some("firefox".to_string());
+        let written = toml::to_string_pretty(&cfg).unwrap();
+        let read = toml::from_str::<Config>(&written).unwrap();
+        assert_eq!(read.global.auto_cookies.as_deref(), Some("firefox"));
     }
 }
