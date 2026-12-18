@@ -35,7 +35,7 @@ More info at: https://github.com/xarusio/ytermusic
 
 Options:
         -h or --help                  Show this menu
-        --login [window|browser]      Sign in via browser window or extract browser cookies
+        --login [window|paste|browser] Sign in via browser window, guided paste, or browser cookies
         --import-cookies <file>       Import cookies from a Netscape cookies.txt, cURL, or headers file
         --with-auto-cookies [browser] Load cookies directly from your browser on launch
         --files                       Show the location of the ytermusic files
