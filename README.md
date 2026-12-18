@@ -40,7 +40,7 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
 > [!TIP]
 > 3rd party AUR packages are available [here](https://aur.archlinux.org/packages?O=0&K=ytermusic).
 
-- Download the latest version from [releases](https://github.com/ccgauche/ytermusic/releases/latest).
+- Download the latest version from [releases](https://github.com/xarusio/ytermusic/releases/latest).
 	### Linux
 	Install the following libraries: 
 	```sh
@@ -48,7 +48,7 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
 	```
 - Use `cargo` to install the latest version
 	```sh
-	cargo install ytermusic --git https://github.com/ccgauche/ytermusic
+	cargo install ytermusic --git https://github.com/xarusio/ytermusic
 	```
 ## Setup
 
