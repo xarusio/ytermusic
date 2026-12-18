@@ -166,6 +166,16 @@ ytermusic --files
 ## Changelog
 
 ```
+Beta b0.1.1f0.1
+ - Added zero-DevTools browser authentication (`--login [browser]`, `--import-cookies <file>`, improved `--with-auto-cookies`, `[global].auto_cookies` config option, interactive first-run setup, `rookie` + `yt-dlp --cookies-from-browser` fallback, and `0600` credential file permissions)
+ - Play songs while they are still downloading by streaming from `.part` files via `stream-source` (upstream PR #151)
+ - Show real `yt-dlp` download progress, kill orphaned `yt-dlp` processes on playlist switch, and prioritize downloading the playing song first (upstream PR #150)
+ - Reduced memory footprint (~100MB -> ~15MB RSS on Linux), shared single API client, cached local DB in memory, and added `max_concurrent_fetches` config option (upstream PR #149)
+ - Fixed `parallel_downloads` defaulting to `0` on fresh configs (upstream PR #147)
+ - Fixed crash when pressing `r` on an empty playlist (upstream PR #141)
+ - Improved brand account support (`X-Goog-AuthUser` header propagation, upstream PR #127) and `SAPISID` / `__Secure-3PAPISID` cookie parsing
+ - Fixed `--files` crashing when `headers.txt` does not yet exist
+
 Beta b0.1.1
  - Added `hide_channels_on_homepage` with a default value of `true` to the config file
  - Added `hide_albums_on_homepage` with a default value of `false` to the config file

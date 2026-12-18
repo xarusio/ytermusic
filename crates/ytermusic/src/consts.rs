@@ -31,7 +31,7 @@ pub const INTRODUCTION: &str = r#"Usage: ytermusic [options]
 
 YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple as possible.
 Run `ytermusic --login` to sign in using your browser session without DevTools, or configure "headers.txt" manually.
-More info at: https://github.com/ccgauche/ytermusic
+More info at: https://github.com/xarusio/ytermusic
 
 Options:
         -h or --help                  Show this menu
