@@ -31,11 +31,11 @@ pub const INTRODUCTION: &str = r#"Usage: ytermusic [options]
 
 YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple as possible.
 Run `ytermusic --login` to sign in using your browser session without DevTools, or configure "headers.txt" manually.
-More info at: https://github.com/ccgauche/ytermusic
+More info at: https://github.com/xarusio/ytermusic
 
 Options:
         -h or --help                  Show this menu
-        --login [browser]             Extract & save browser cookies (or import/paste interactively)
+        --login [window|browser]      Sign in via browser window or extract browser cookies
         --import-cookies <file>       Import cookies from a Netscape cookies.txt, cURL, or headers file
         --with-auto-cookies [browser] Load cookies directly from your browser on launch
         --files                       Show the location of the ytermusic files

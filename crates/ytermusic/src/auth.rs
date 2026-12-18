@@ -38,7 +38,7 @@ impl Drop for TempFileGuard {
     }
 }
 
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -147,7 +147,7 @@ pub fn write_account_id_file(headers_path: &Path, account_id: &str) -> io::Resul
     write_secret_file(&account_path, &format!("{}\n", account_id.trim()))
 }
 
-fn is_youtube_domain(domain: &str) -> bool {
+pub(crate) fn is_youtube_domain(domain: &str) -> bool {
     let lower = domain.trim().to_ascii_lowercase();
     matches!(
         lower.as_str(),
@@ -160,7 +160,7 @@ fn is_music_subdomain(domain: &str) -> bool {
     matches!(lower.as_str(), "music.youtube.com" | ".music.youtube.com")
 }
 
-fn push_cookie(
+pub(crate) fn push_cookie(
     cookies: &mut Vec<(String, String, bool)>,
     domain: &str,
     name: String,
@@ -182,7 +182,7 @@ fn push_cookie(
     }
 }
 
-fn format_cookie_header(cookies: &[(String, String, bool)]) -> Option<String> {
+pub(crate) fn format_cookie_header(cookies: &[(String, String, bool)]) -> Option<String> {
     if cookies.is_empty() {
         return None;
     }
@@ -805,7 +805,7 @@ pub async fn validate_auth(
         .map(|_| ())
 }
 
-fn validate_live_sync(parsed: &ParsedAuthInput) -> Result<(), (String, bool)> {
+pub(crate) fn validate_live_sync(parsed: &ParsedAuthInput) -> Result<(), (String, bool)> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -866,7 +866,7 @@ fn read_multiline_paste() -> io::Result<String> {
     Ok(buffer)
 }
 
-fn confirm_save_despite_warning(msg: &str) -> bool {
+pub(crate) fn confirm_save_despite_warning(msg: &str) -> bool {
     eprintln!("Warning: {msg}");
     if !io::stdin().is_terminal() {
         return false;
@@ -952,28 +952,66 @@ fn run_browser_login(browser_arg: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+fn run_window_login(preferred_browser: Option<&str>) -> Result<(), String> {
+    let (parsed, source) = crate::cdp_login::login_via_browser_window(preferred_browser)?;
+    save_and_report(&parsed, &source)?;
+    Ok(())
+}
+
+fn run_profile_or_offer_window(browser_arg: Option<&str>) -> Result<(), String> {
+    match run_browser_login(browser_arg) {
+        Ok(()) => Ok(()),
+        Err(err) if io::stdin().is_terminal() => {
+            if err.contains("decrypt_encrypted_value") {
+                eprintln!(
+                    "Note: Modern Chrome/Edge on Windows uses App-Bound Encryption (v20), which blocks offline cookie reading."
+                );
+                eprintln!("      Do not run ytermusic with gsudo/Admin.");
+            } else {
+                eprintln!("Profile cookie extraction failed: {err}");
+            }
+            let open_win =
+                prompt_line("Open a browser sign-in window instead? [Y/n]: ").unwrap_or_default();
+            if matches!(open_win.to_ascii_lowercase().as_str(), "" | "y" | "yes") {
+                run_window_login(browser_arg)
+            } else {
+                Err(err)
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
 pub fn run_login_command(browser_arg: Option<String>) -> Result<(), String> {
     if let Some(browser) = browser_arg {
-        return run_browser_login(Some(&browser));
+        let lower = browser.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "window" | "browser" | "interactive") {
+            return run_window_login(None);
+        }
+        return run_profile_or_offer_window(Some(&browser));
     }
 
     if !io::stdin().is_terminal() {
         return Err(
-            "Non-interactive terminal detected. Run `ytermusic --login <browser>` (e.g. `firefox`, `chrome`, `auto`) or `ytermusic --import-cookies <file>`."
+            "Non-interactive terminal detected. Run `ytermusic --login window`, `ytermusic --login <browser>` (e.g. `firefox`, `chrome`, `auto`), or `ytermusic --import-cookies <file>`."
                 .to_string(),
         );
     }
 
     println!("YTerMusic Authentication Setup");
     println!("------------------------------");
-    println!("  [1] Extract cookies automatically from an installed browser (Recommended)");
-    println!("  [2] Import from a Netscape cookies.txt file");
-    println!("  [3] Paste Cookie header, raw headers, or `Copy as cURL`");
+    println!(
+        "  [1] Open a browser window to sign in (Recommended — works with Chrome/Edge on Windows)"
+    );
+    println!("  [2] Extract cookies from existing browser profile (Firefox / Linux / macOS)");
+    println!("  [3] Import from a Netscape cookies.txt file");
+    println!("  [4] Paste Cookie header, raw headers, or `Copy as cURL`");
     println!("  [q] Cancel");
 
     let choice = prompt_line("Choose an option [1]: ").map_err(|e| e.to_string())?;
     match choice.to_ascii_lowercase().as_str() {
-        "" | "1" => {
+        "" | "1" => run_window_login(None),
+        "2" => {
             let browser = prompt_line(
                 "Browser name or yt-dlp profile (e.g. firefox, chrome, chrome:Profile 1) [Enter = auto]: ",
             )
@@ -983,16 +1021,16 @@ pub fn run_login_command(browser_arg: Option<String>) -> Result<(), String> {
             } else {
                 Some(browser)
             };
-            run_browser_login(arg.as_deref())
+            run_profile_or_offer_window(arg.as_deref())
         }
-        "2" => {
+        "3" => {
             let file_path = prompt_line("Path to cookies.txt: ").map_err(|e| e.to_string())?;
             if file_path.is_empty() {
                 return Err("No file path provided.".to_string());
             }
             run_import_cookies_command(Path::new(&file_path))
         }
-        "3" => {
+        "4" => {
             let raw = read_multiline_paste().map_err(|e| e.to_string())?;
             let parsed = parse_auth_input(&raw)?;
             println!("Verifying credentials against music.youtube.com...");
@@ -1024,7 +1062,9 @@ pub fn run_first_run_setup() -> bool {
             path.display()
         );
         eprintln!("Authenticate easily using one of:");
-        eprintln!("  ytermusic --login [browser]         Extract & save browser cookies");
+        eprintln!("  ytermusic --login                   Open sign-in window or choose method");
+        eprintln!("  ytermusic --login window            Sign in via Chrome/Edge/Brave window");
+        eprintln!("  ytermusic --login <browser>         Extract cookies from browser profile");
         eprintln!("  ytermusic --import-cookies <file>   Import Netscape cookies.txt");
         eprintln!("  ytermusic --with-auto-cookies       Read browser cookies on launch");
         eprintln!("\n{HEADER_TUTORIAL}");
@@ -1035,20 +1075,23 @@ pub fn run_first_run_setup() -> bool {
         "No YouTube Music credentials found at `{}`.",
         path.display()
     );
-    println!("Sign in without DevTools by extracting cookies from your browser:");
-    println!("  - Press [Enter] to auto-detect browser cookies");
-    println!("  - Or type a browser name (e.g. `firefox`, `chrome`, `chrome:Profile 1`)");
+    println!("Sign in to YouTube Music without DevTools:");
+    println!("  - Press [Enter] to open a browser sign-in window (Recommended)");
+    println!(
+        "  - Or type `auto` or a browser name (e.g. `firefox`, `chrome`) to read existing cookies"
+    );
     println!("  - Or type `import` (cookies.txt), `paste` (header / cURL), or `q` to quit");
 
     loop {
-        let Ok(input) = prompt_line("Auth method [auto]: ") else {
+        let Ok(input) = prompt_line("Auth method [window]: ") else {
             return false;
         };
         let trimmed = input.trim();
         let lower = trimmed.to_ascii_lowercase();
         let res = match lower.as_str() {
             "q" | "quit" | "exit" => return false,
-            "" | "auto" => run_browser_login(None),
+            "" | "window" | "browser" => run_window_login(None),
+            "auto" => run_profile_or_offer_window(None),
             "import" => match prompt_line("Path to cookies.txt: ") {
                 Ok(p) if !p.is_empty() => run_import_cookies_command(Path::new(&p)),
                 _ => Err("No file path provided.".to_string()),
@@ -1065,7 +1108,7 @@ pub fn run_first_run_setup() -> bool {
                 }),
                 Err(e) => Err(e.to_string()),
             },
-            _ => run_browser_login(Some(trimmed)),
+            _ => run_profile_or_offer_window(Some(trimmed)),
         };
 
         match res {

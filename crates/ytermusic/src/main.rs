@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod auth;
+mod cdp_login;
 mod config;
 mod consts;
 mod database;
