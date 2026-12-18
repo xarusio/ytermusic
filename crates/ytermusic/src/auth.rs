@@ -359,6 +359,38 @@ fn split_curl_tokens(input: &str) -> Vec<String> {
                     current.push(esc);
                 }
             }
+            '^' if iter.peek() == Some(&'"') => {
+                iter.next();
+                while let Some(dc) = iter.next() {
+                    if dc == '\\' {
+                        if iter.peek() == Some(&'^') {
+                            iter.next();
+                            if iter.peek() == Some(&'"') {
+                                iter.next();
+                                current.push('"');
+                            } else {
+                                current.push('^');
+                            }
+                        } else if iter.peek() == Some(&'"') {
+                            iter.next();
+                            current.push('"');
+                        } else if let Some(esc) = iter.next() {
+                            current.push('\\');
+                            current.push(esc);
+                        }
+                    } else if dc == '^' {
+                        if iter.peek() == Some(&'"') {
+                            iter.next();
+                            break;
+                        }
+                        if let Some(esc) = iter.next() {
+                            current.push(esc);
+                        }
+                    } else {
+                        current.push(dc);
+                    }
+                }
+            }
             '^' => {
                 if let Some(esc) = iter.next() {
                     current.push(esc);
@@ -522,6 +554,7 @@ pub fn parse_auth_input(raw: &str) -> Result<ParsedAuthInput, String> {
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty())
+            .skip_while(|l| l.eq_ignore_ascii_case("cookie") || l.eq_ignore_ascii_case("cookie:"))
             .collect::<Vec<_>>()
             .join(" ");
         ParsedAuthInput {
@@ -982,18 +1015,60 @@ fn run_profile_or_offer_window(browser_arg: Option<&str>) -> Result<(), String> 
     }
 }
 
+fn run_paste_login() -> Result<(), String> {
+    println!();
+    println!("How to copy your YouTube Music cookie:");
+    println!(
+        "  1. Open https://music.youtube.com in your browser and make sure you are signed in."
+    );
+    println!("  2. Press F12 (DevTools) -> open the Network tab -> reload the page (F5).");
+    println!(
+        "  3. Click the first `music.youtube.com` document request (or any `browse` request)."
+    );
+    println!("  4. Either:");
+    println!(
+        "     - Right-click the request -> Copy -> \"Copy as cURL\" (easiest in Chrome/Edge/Firefox), OR"
+    );
+    println!(
+        "     - Under Request Headers, copy the `Cookie` value (in Firefox, toggle \"Raw\" first)."
+    );
+    println!("  5. Paste it below, then press Enter on an empty line.");
+    println!();
+
+    let raw = read_multiline_paste().map_err(|e| e.to_string())?;
+    let parsed = parse_auth_input(&raw)?;
+    println!("Verifying credentials against music.youtube.com...");
+    match validate_live_sync(&parsed) {
+        Ok(()) => println!("Verified! Account session is valid."),
+        Err((msg, can_save_offline)) => {
+            if can_save_offline {
+                if !confirm_save_despite_warning(&msg) {
+                    return Err(msg);
+                }
+            } else {
+                return Err(msg);
+            }
+        }
+    }
+    save_and_report(&parsed, "pasted credentials")?;
+    Ok(())
+}
+
 pub fn run_login_command(browser_arg: Option<String>) -> Result<(), String> {
     if let Some(browser) = browser_arg {
         let lower = browser.trim().to_ascii_lowercase();
         if matches!(lower.as_str(), "window" | "browser" | "interactive") {
             return run_window_login(None);
         }
+        if matches!(lower.as_str(), "paste" | "manual" | "cookie") {
+            return run_paste_login();
+        }
         return run_profile_or_offer_window(Some(&browser));
     }
 
     if !io::stdin().is_terminal() {
         return Err(
-            "Non-interactive terminal detected. Run `ytermusic --login window`, `ytermusic --login <browser>` (e.g. `firefox`, `chrome`, `auto`), or `ytermusic --import-cookies <file>`."
+            "Non-interactive terminal detected. Run `ytermusic --login window`, `ytermusic --login paste`, `ytermusic --login <browser>` (e.g. `firefox`, `chrome`, `auto`), or `ytermusic --import-cookies <file>`."
                 .to_string(),
         );
     }
@@ -1005,7 +1080,7 @@ pub fn run_login_command(browser_arg: Option<String>) -> Result<(), String> {
     );
     println!("  [2] Extract cookies from existing browser profile (Firefox / Linux / macOS)");
     println!("  [3] Import from a Netscape cookies.txt file");
-    println!("  [4] Paste Cookie header, raw headers, or `Copy as cURL`");
+    println!("  [4] Copy & paste your cookie manually (step-by-step guide)");
     println!("  [q] Cancel");
 
     let choice = prompt_line("Choose an option [1]: ").map_err(|e| e.to_string())?;
@@ -1030,25 +1105,7 @@ pub fn run_login_command(browser_arg: Option<String>) -> Result<(), String> {
             }
             run_import_cookies_command(Path::new(&file_path))
         }
-        "4" => {
-            let raw = read_multiline_paste().map_err(|e| e.to_string())?;
-            let parsed = parse_auth_input(&raw)?;
-            println!("Verifying credentials against music.youtube.com...");
-            match validate_live_sync(&parsed) {
-                Ok(()) => println!("Verified! Account session is valid."),
-                Err((msg, can_save_offline)) => {
-                    if can_save_offline {
-                        if !confirm_save_despite_warning(&msg) {
-                            return Err(msg);
-                        }
-                    } else {
-                        return Err(msg);
-                    }
-                }
-            }
-            save_and_report(&parsed, "pasted credentials")?;
-            Ok(())
-        }
+        "4" => run_paste_login(),
         "q" | "quit" | "cancel" => Err("Login cancelled.".to_string()),
         other => Err(format!("Unknown option `{other}`.")),
     }
@@ -1064,6 +1121,9 @@ pub fn run_first_run_setup() -> bool {
         eprintln!("Authenticate easily using one of:");
         eprintln!("  ytermusic --login                   Open sign-in window or choose method");
         eprintln!("  ytermusic --login window            Sign in via Chrome/Edge/Brave window");
+        eprintln!(
+            "  ytermusic --login paste             Paste cookie / cURL with step-by-step guide"
+        );
         eprintln!("  ytermusic --login <browser>         Extract cookies from browser profile");
         eprintln!("  ytermusic --import-cookies <file>   Import Netscape cookies.txt");
         eprintln!("  ytermusic --with-auto-cookies       Read browser cookies on launch");
@@ -1080,7 +1140,7 @@ pub fn run_first_run_setup() -> bool {
     println!(
         "  - Or type `auto` or a browser name (e.g. `firefox`, `chrome`) to read existing cookies"
     );
-    println!("  - Or type `import` (cookies.txt), `paste` (header / cURL), or `q` to quit");
+    println!("  - Or type `import` (cookies.txt), `paste` (cookie / cURL guide), or `q` to quit");
 
     loop {
         let Ok(input) = prompt_line("Auth method [window]: ") else {
@@ -1096,18 +1156,7 @@ pub fn run_first_run_setup() -> bool {
                 Ok(p) if !p.is_empty() => run_import_cookies_command(Path::new(&p)),
                 _ => Err("No file path provided.".to_string()),
             },
-            "paste" => match read_multiline_paste() {
-                Ok(raw) => parse_auth_input(&raw).and_then(|parsed| {
-                    println!("Verifying credentials against music.youtube.com...");
-                    match validate_live_sync(&parsed) {
-                        Ok(()) => println!("Verified! Account session is valid."),
-                        Err((msg, true)) if confirm_save_despite_warning(&msg) => {}
-                        Err((msg, _)) => return Err(msg),
-                    }
-                    save_and_report(&parsed, "pasted credentials").map(|_| ())
-                }),
-                Err(e) => Err(e.to_string()),
-            },
+            "paste" | "manual" | "cookie" => run_paste_login(),
             _ => run_profile_or_offer_window(Some(trimmed)),
         };
 
@@ -1178,6 +1227,18 @@ music.youtube.com\tFALSE\t/\tTRUE\t0\tSAPISID\tmusic_sapisid
         let parsed2 = parse_auth_input(curl_chrome).unwrap();
         assert_eq!(parsed2.cookie, "HSID=h1; __Secure-3PAPISID=sec999");
         assert_eq!(parsed2.user_agent, None);
+    }
+
+    #[test]
+    fn parses_windows_curl_cmd_and_two_line_chrome_cookie() {
+        let curl_cmd = "curl ^\"https://music.youtube.com/^\" ^\r\n  -H ^\"cookie: SID=1; SAPISID=win123^\" ^\r\n  -H ^\"user-agent: Mozilla/5.0^\"";
+        let parsed = parse_auth_input(curl_cmd).unwrap();
+        assert_eq!(parsed.cookie, "SID=1; SAPISID=win123");
+        assert_eq!(parsed.user_agent.as_deref(), Some("Mozilla/5.0"));
+
+        let chrome_row = "cookie\r\nSID=1; SAPISID=abc\r\n";
+        let parsed_row = parse_auth_input(chrome_row).unwrap();
+        assert_eq!(parsed_row.cookie, "SID=1; SAPISID=abc");
     }
 
     #[test]
