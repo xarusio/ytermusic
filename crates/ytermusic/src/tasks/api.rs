@@ -4,11 +4,14 @@ use flume::Sender;
 use log::{error, info};
 use once_cell::sync::Lazy;
 use tokio::{sync::Semaphore, task::JoinSet};
-use ytpapi2::{Endpoint, HeaderMap, HeaderValue, YoutubeMusicInstance, YoutubeMusicPlaylistRef};
+use ytpapi2::{
+    Endpoint, HeaderMap, HeaderValue, YoutubeMusicInstance, YoutubeMusicPlaylistRef, YT_USER_AGENT,
+};
 
 use crate::{
+    auth,
     consts::CONFIG,
-    get_header_file, run_service,
+    run_service,
     structures::performance,
     term::{ManagerMessage, Screens},
     try_get_cookies,
@@ -24,23 +27,20 @@ pub static FETCH_LIMIT: Lazy<Semaphore> = Lazy::new(|| Semaphore::new(CONFIG.glo
 async fn create_instance() -> ytpapi2::Result<YoutubeMusicInstance> {
     if let Some(cookies) = try_get_cookies() {
         let mut headermap = HeaderMap::new();
-        headermap.insert("cookie", HeaderValue::from_str(&cookies).unwrap());
-        headermap.insert(
-            "user-agent",
-            HeaderValue::from_static(
-                "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
-            ),
-        );
-        YoutubeMusicInstance::new(headermap, None).await
+        let cookie_val = HeaderValue::from_str(&cookies)
+            .map_err(|_| ytpapi2::YoutubeMusicError::InvalidHeaders)?;
+        headermap.insert("cookie", cookie_val);
+        headermap.insert("user-agent", HeaderValue::from_static(YT_USER_AGENT));
+        YoutubeMusicInstance::new(headermap, auth::read_account_id()).await
     } else {
-        YoutubeMusicInstance::from_header_file(get_header_file().unwrap().1.as_path()).await
+        YoutubeMusicInstance::from_header_file(auth::headers_file_path().as_path()).await
     }
 }
 
 pub fn get_text_cookies_expired_or_invalid() -> String {
-    let (Ok((_, path)) | Err((_, path))) = get_header_file();
+    let path = auth::headers_file_path();
     format!(
-        "The `{}` file is not configured correctly. \nThe cookies are expired or invalid.",
+        "Authentication failed (cookies expired, missing, or invalid).\nRun `ytermusic --login` (or `ytermusic --with-auto-cookies`) to refresh `{}`.",
         path.display()
     )
 }
@@ -124,6 +124,7 @@ pub fn spawn_api_task(updater_s: Sender<ManagerMessage>) {
                 | ytpapi2::YoutubeMusicError::CantFindInnerTubeApiKey(_)
                 | ytpapi2::YoutubeMusicError::CantFindInnerTubeClientVersion(_)
                 | ytpapi2::YoutubeMusicError::CantFindVisitorData(_)
+                | ytpapi2::YoutubeMusicError::InvalidHeaders
                 | ytpapi2::YoutubeMusicError::IoError(_) => {
                     error!("{}", get_text_cookies_expired_or_invalid());
                     error!("{e:?}");

@@ -58,10 +58,7 @@ fn get_headers() -> HeaderMap {
 #[cfg(test)]
 fn get_account_id() -> Option<String> {
     let file = std::fs::read_to_string("../account_id.txt").unwrap();
-    match std::fs::read_to_string(file) {
-        Ok(id) => Some(id),
-        Err(_) => None,
-    }
+    std::fs::read_to_string(file).ok()
 }
 
 #[test]
@@ -76,7 +73,7 @@ fn advanced_like() {
             .get_library(&Endpoint::MusicLibraryLanding, 0)
             .await
             .unwrap();
-        assert_eq!(search.is_empty(), false);
+        assert!(!search.is_empty());
         println!("{:?}", search[1]);
         println!("{:?}", ytm.get_playlist(&search[1], 0).await.unwrap());
     });
@@ -90,8 +87,8 @@ fn advanced_test() {
             .await
             .unwrap();
         let search = ytm.search("j'ai la danse qui va avec", 0).await.unwrap();
-        assert_eq!(search.videos.is_empty(), false);
-        assert_eq!(search.playlists.is_empty(), false);
+        assert!(!search.videos.is_empty());
+        assert!(!search.playlists.is_empty());
         let playlist_contents = ytm.get_playlist(&search.playlists[1], 0).await.unwrap();
         println!("{:?}", playlist_contents);
     });
@@ -106,7 +103,7 @@ fn home_test() {
             .unwrap();
         let search = ytm.get_home(0).await.unwrap();
         println!("{:?}", search.playlists);
-        assert_eq!(search.playlists.is_empty(), false);
+        assert!(!search.playlists.is_empty());
         let playlist_contents = ytm.get_playlist(&search.playlists[0], 0).await.unwrap();
         println!("{:?}", playlist_contents);
     });

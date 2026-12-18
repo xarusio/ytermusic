@@ -5,15 +5,16 @@ use once_cell::sync::Lazy;
 
 use crate::{config, utils::get_project_dirs};
 
-pub const HEADER_TUTORIAL: &str = r#"To configure the YTerMusic:
-1. Open the YouTube Music website in your browser
-2. Open the developer tools (F12)
-3. Go to the Network tab
-4. Go to https://music.youtube.com
-5. Copy the `cookie` header from the associated request
-6. Paste it in the `headers.txt` file in format `Cookie: <cookie>`
-7. On a newline of `headers.txt` add a user-agent in format `User-Agent: <Mozilla/5.0 (Example)>
-8. Restart YterMusic"#;
+pub const HEADER_TUTORIAL: &str = r#"Easy setup (no DevTools required):
+  Run `ytermusic --login` to extract cookies from your browser automatically.
+
+Or configure manually via DevTools:
+1. Open https://music.youtube.com in your browser and sign in
+2. Open Developer Tools (F12) -> Network tab
+3. Reload and select the request to `music.youtube.com`
+4. Copy the `Cookie` request header
+5. Paste into `headers.txt` as `Cookie: <cookie>` (or pass it to `ytermusic --login`)
+6. Restart YTerMusic"#;
 
 pub static CACHE_DIR: Lazy<PathBuf> = Lazy::new(|| {
     let pdir = get_project_dirs();
@@ -29,14 +30,17 @@ pub static CONFIG: Lazy<config::Config> = Lazy::new(config::Config::new);
 pub const INTRODUCTION: &str = r#"Usage: ytermusic [options]
 
 YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple as possible.
-In order to get your music, create a file "headers.txt" in the config folder, and copy the Cookie and User-Agent from request header of the music.youtube.com html document "/" page.
+Run `ytermusic --login` to sign in using your browser session without DevTools, or configure "headers.txt" manually.
 More info at: https://github.com/ccgauche/ytermusic
 
 Options:
-        -h or --help        Show this menu
-        --files             Show the location of the ytermusic files
-        --fix-db            Fix the database in cache
-        --clear-cache       Erase all the files in cache
+        -h or --help                  Show this menu
+        --login [browser]             Extract & save browser cookies (or import/paste interactively)
+        --import-cookies <file>       Import cookies from a Netscape cookies.txt, cURL, or headers file
+        --with-auto-cookies [browser] Load cookies directly from your browser on launch
+        --files                       Show the location of the ytermusic files
+        --fix-db                      Fix the database in cache
+        --clear-cache                 Erase all the files in cache
 
 Shortcuts:
         Use your mouse to click in lists if your terminal has mouse support

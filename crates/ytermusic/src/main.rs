@@ -6,22 +6,15 @@ use structures::performance::STARTUP_TIME;
 use term::{Manager, ManagerMessage};
 use tokio::select;
 
-use std::{
-    future::Future,
-    panic,
-    path::{Path, PathBuf},
-    str::FromStr,
-    sync::RwLock,
-};
+use std::{future::Future, panic, path::Path, sync::RwLock};
 use systems::{logger::init, player::player_system};
 
 use crate::{
-    consts::HEADER_TUTORIAL,
     structures::{media::run_window_handler, sound_action::download_manager_handler},
     systems::{logger::get_log_file_path, DOWNLOAD_MANAGER},
-    utils::get_project_dirs,
 };
 
+mod auth;
 mod config;
 mod consts;
 mod database;
@@ -70,8 +63,12 @@ pub fn try_get_cookies() -> Option<String> {
     cookies.clone()
 }
 
+fn init_logging() {
+    let _ = std::fs::write(get_log_file_path(), "# YTerMusic log file\n\n");
+    init().expect("Failed to initialize logger");
+}
+
 fn main() {
-    // Check if the first param is --files
     if let Some(arg) = std::env::args().nth(1) {
         match arg.as_str() {
             "-h" | "--help" => {
@@ -81,7 +78,8 @@ fn main() {
             "--files" => {
                 println!("# Location of ytermusic files");
                 println!(" - Logs: {}", get_log_file_path().display());
-                println!(" - Headers: {}", get_header_file().unwrap().1.display());
+                println!(" - Config: {}", auth::config_file_path().display());
+                println!(" - Headers: {}", auth::headers_file_path().display());
                 println!(" - Cache: {}", CACHE_DIR.display());
                 return;
             }
@@ -102,25 +100,46 @@ fn main() {
                 }
                 return;
             }
+            "--login" | "--auth" => {
+                let browser = std::env::args().nth(2);
+                if let Err(e) = auth::run_login_command(browser) {
+                    eprintln!("Login failed: {e}");
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "--import-cookies" => {
+                let Some(path) = std::env::args().nth(2) else {
+                    eprintln!("Usage: ytermusic --import-cookies <path>");
+                    std::process::exit(2);
+                };
+                if let Err(e) = auth::run_import_cookies_command(Path::new(&path)) {
+                    eprintln!("Import failed: {e}");
+                    std::process::exit(1);
+                }
+                return;
+            }
             "--with-auto-cookies" => {
-                std::fs::write(get_log_file_path(), "# YTerMusic log file\n\n").unwrap();
-                init().expect("Failed to initialize logger");
+                init_logging();
                 let param = std::env::args().nth(2);
-                if let Some(cookies) = cookies(param) {
-                    let mut cookies_guard = COOKIES.write().unwrap();
-                    info!("Cookies: {cookies}");
-                    *cookies_guard = Some(cookies);
-                    info!("Cookies loaded");
-                } else {
-                    error!("Can't load cookies");
-                    error!("Maybe rookie didn't find any cookies or any browser");
-                    error!("Please make sure you have cookies in your browser");
-                    return;
+                match auth::extract_browser_cookies(param.as_deref()) {
+                    Ok(extracted) => {
+                        *COOKIES.write().unwrap() = Some(extracted.cookie_header);
+                        info!("Cookies loaded from {}", extracted.source);
+                    }
+                    Err(e) => {
+                        eprintln!("Failed to load browser cookies: {e}");
+                        log::error!("Failed to load browser cookies: {e}");
+                        std::process::exit(1);
+                    }
                 }
             }
             e => {
                 println!("Unknown argument `{e}`");
                 println!("Here are the available arguments:");
+                println!(" - --login [browser]: Extract & save YouTube Music cookies");
+                println!(" - --import-cookies <file>: Import cookies from file");
+                println!(" - --with-auto-cookies [browser]: Load browser cookies on launch");
                 println!(" - --files: Show the location of the ytermusic files");
                 println!(" - --clear-cache: Erase all the files in cache");
                 println!(" - --fix-db: Fix the database");
@@ -128,8 +147,30 @@ fn main() {
             }
         }
     } else {
-        std::fs::write(get_log_file_path(), "# YTerMusic log file\n\n").unwrap();
-        init().expect("Failed to initialize logger");
+        init_logging();
+        if let Some(browser) = CONFIG
+            .global
+            .auto_cookies
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            match auth::extract_browser_cookies(Some(browser)) {
+                Ok(extracted) => {
+                    *COOKIES.write().unwrap() = Some(extracted.cookie_header);
+                    info!("Auto-loaded cookies from {}", extracted.source);
+                }
+                Err(e) => {
+                    log::warn!("Auto-cookies ({browser}) failed: {e}; falling back to headers.txt");
+                }
+            }
+        }
+        if try_get_cookies().is_none()
+            && auth::read_header_file().is_err()
+            && !auth::run_first_run_setup()
+        {
+            return;
+        }
     }
     panic::set_hook(Box::new(|e| {
         println!("{e}");
@@ -137,88 +178,6 @@ fn main() {
         shutdown();
     }));
     app_start();
-}
-
-fn cookies(specific_browser: Option<String>) -> Option<String> {
-    let loaded = match specific_browser {
-        Some(browser) => match browser.as_str() {
-            "all" => rookie::load,
-            "firefox" => rookie::firefox,
-            "chrome" => rookie::chrome,
-            "edge" => rookie::edge,
-            "opera" => rookie::opera,
-            "brave" => rookie::brave,
-            "vivaldi" => rookie::vivaldi,
-            "chromium" => rookie::chromium,
-            #[cfg(target_os = "macos")]
-            "safari" => rookie::safari,
-            "arc" => rookie::arc,
-            "librewolf" => rookie::librewolf,
-            "opera-gx" | "opera_gx" => rookie::opera_gx,
-            #[cfg(target_os = "windows")]
-            "internet_explorer" | "internet-explorer" | "ie" => rookie::internet_explorer,
-            #[cfg(target_os = "windows")]
-            "octo_browser" | "octo-browser" => rookie::octo_browser,
-            _ => {
-                println!("Unknown browser `{browser}`");
-                error!("Unknown browser `{browser}`");
-                return None;
-            }
-        },
-        None => rookie::load,
-    }(Some(vec!["youtube.com".to_string()]))
-    .unwrap();
-    let mut cookies = Vec::new();
-    let current_timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    for cookie in loaded {
-        if cookie.domain != ".youtube.com" && cookie.domain != "music.youtube.com" {
-            continue;
-        }
-        if cookie
-            .expires
-            .map(|e| e < current_timestamp)
-            .unwrap_or(false)
-        {
-            continue;
-        }
-        if cookies.iter().any(|(name, _)| name == &cookie.name) {
-            continue;
-        }
-        cookies.push((cookie.name, cookie.value));
-    }
-    let cookies = cookies
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect::<Vec<_>>();
-    let cookies = cookies.join("; ");
-    Some(cookies)
-}
-
-fn get_header_file() -> Result<(String, PathBuf), (std::io::Error, PathBuf)> {
-    let fp = PathBuf::from_str("headers.txt").unwrap();
-    if let Ok(e) = std::fs::read_to_string(&fp) {
-        return Ok((e, fp));
-    }
-    let fp = get_project_dirs()
-        .ok_or_else(|| {
-            (
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "Can't find project dir. This is a `directories` crate issue",
-                ),
-                Path::new("./").to_owned(),
-            )
-        })?
-        .config_dir()
-        .to_owned();
-    if let Err(e) = std::fs::create_dir_all(&fp) {
-        println!("Can't create app directory {e} in `{}`", fp.display());
-    }
-    let fp = fp.join("headers.txt");
-    std::fs::read_to_string(&fp).map_or_else(|e| Err((e, fp.clone())), |e| Ok((e, fp.clone())))
 }
 
 async fn app_start_main(updater_r: Receiver<ManagerMessage>, updater_s: Sender<ManagerMessage>) {
@@ -243,17 +202,6 @@ async fn app_start_main(updater_r: Receiver<ManagerMessage>, updater_s: Sender<M
                 std::io::stdin().read_line(&mut String::new()).unwrap();
                 return;
             }
-        }
-    }
-
-    if try_get_cookies().is_none() {
-        if let Err((error, filepath)) = get_header_file() {
-            println!("Can't read or find `{}`", filepath.display());
-            println!("Error: {error}");
-            println!("{HEADER_TUTORIAL}");
-            // prevent console window closing on windows, does nothing on linux
-            std::io::stdin().read_line(&mut String::new()).unwrap();
-            return;
         }
     }
 

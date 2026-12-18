@@ -28,6 +28,10 @@ pub struct GlobalConfig {
     /// Default value is 4.
     #[serde(default = "max_concurrent_fetches")]
     pub max_concurrent_fetches: u16,
+    /// Optional browser name (e.g. "auto", "firefox", "chrome", "chrome:Profile 1")
+    /// to extract YouTube Music cookies from automatically on startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_cookies: Option<String>,
 }
 
 impl GlobalConfig {
@@ -48,6 +52,7 @@ impl Default for GlobalConfig {
             parallel_downloads: parallel_downloads(),
             downloader: DownloaderConfig::default(),
             max_concurrent_fetches: max_concurrent_fetches(),
+            auto_cookies: None,
         }
     }
 }
@@ -240,7 +245,10 @@ mod tests {
 
     #[test]
     fn default_config_enables_parallel_downloads() {
-        assert_eq!(Config::default().global.parallel_downloads, 4);
+        let cfg = Config::default();
+        assert_eq!(cfg.global.parallel_downloads, 4);
+        assert_eq!(cfg.global.max_concurrent_fetches, 4);
+        assert_eq!(cfg.global.auto_cookies, None);
     }
 
     #[test]
@@ -248,5 +256,16 @@ mod tests {
         let written = toml::to_string_pretty(&Config::default()).unwrap();
         let read = toml::from_str::<Config>(&written).unwrap();
         assert_eq!(read.global.parallel_downloads, 4);
+        assert_eq!(read.global.max_concurrent_fetches, 4);
+        assert_eq!(read.global.auto_cookies, None);
+    }
+
+    #[test]
+    fn config_round_trips_auto_cookies() {
+        let mut cfg = Config::default();
+        cfg.global.auto_cookies = Some("firefox".to_string());
+        let written = toml::to_string_pretty(&cfg).unwrap();
+        let read = toml::from_str::<Config>(&written).unwrap();
+        assert_eq!(read.global.auto_cookies.as_deref(), Some("firefox"));
     }
 }
