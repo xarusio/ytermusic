@@ -23,6 +23,21 @@ pub struct GlobalConfig {
     pub parallel_downloads: u16,
     #[serde(default)]
     pub downloader: DownloaderConfig,
+    /// Maximum number of playlists fetched from the API at the same time.
+    /// Lower values use less memory but fill the playlist list slower.
+    /// Default value is 4.
+    #[serde(default = "max_concurrent_fetches")]
+    pub max_concurrent_fetches: u16,
+}
+
+impl GlobalConfig {
+    /// `max_concurrent_fetches`, with 0 falling back to the default.
+    pub fn fetch_limit(&self) -> usize {
+        match self.max_concurrent_fetches {
+            0 => max_concurrent_fetches() as usize,
+            n => n as usize,
+        }
+    }
 }
 
 // Written by hand so a freshly generated config.toml gets 4 parallel downloads.
@@ -32,6 +47,7 @@ impl Default for GlobalConfig {
         Self {
             parallel_downloads: parallel_downloads(),
             downloader: DownloaderConfig::default(),
+            max_concurrent_fetches: max_concurrent_fetches(),
         }
     }
 }
@@ -126,6 +142,10 @@ pub const DEFAULT_PARALLEL_DOWNLOADS: u16 = 4;
 
 fn parallel_downloads() -> u16 {
     DEFAULT_PARALLEL_DOWNLOADS
+}
+
+fn max_concurrent_fetches() -> u16 {
+    4
 }
 
 fn default_false() -> bool {
