@@ -58,15 +58,18 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
 
 ### Automatic Setup (Recommended — no DevTools required)
 
-1. Make sure you are signed in to [https://music.youtube.com](https://music.youtube.com) in your browser (Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Safari, etc.).
-2. Run the interactive login wizard (or pass a browser name directly):
+1. Run the interactive login wizard (do **not** run with `gsudo` / Admin):
    ```sh
    ytermusic --login
-   # Or target a specific browser / profile:
+   ```
+   Choosing **[1] Open a browser window to sign in** launches your installed Chrome, Edge, Brave, or Chromium in an isolated temporary profile, lets you sign in normally, reads the cookies automatically once YouTube Music loads, verifies them, and saves `headers.txt` with owner-only (`0600`) permissions. This works out of the box with Chrome/Edge on Windows even when App-Bound Encryption (`v20`) blocks offline cookie decryption.
+2. Or extract directly from an existing browser profile (works great with Firefox, Linux, and macOS):
+   ```sh
    ytermusic --login firefox
    ytermusic --login "chrome:Profile 1"
+   # Or force the browser sign-in window directly:
+   ytermusic --login window
    ```
-   This extracts your YouTube Music cookies automatically (using built-in browser extraction with `yt-dlp --cookies-from-browser` fallback), verifies them against YouTube Music, and saves `headers.txt` with owner-only (`0600`) permissions.
 3. Alternatively:
    - **Auto-load on every startup** via CLI flag or config:
      ```sh
@@ -81,7 +84,7 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
      ```sh
      ytermusic --import-cookies path/to/cookies.txt
      ```
-4. If you launch `ytermusic` with no credentials configured, it will prompt you to auto-extract or import cookies right away.
+4. If you launch `ytermusic` with no credentials configured, it will walk you through signing in right away.
 
 <details>
 <summary>Manual Setup (DevTools fallback)</summary>
@@ -167,7 +170,7 @@ ytermusic --files
 
 ```
 Beta b0.1.1f0.1
- - Added zero-DevTools browser authentication (`--login [browser]`, `--import-cookies <file>`, improved `--with-auto-cookies`, `[global].auto_cookies` config option, interactive first-run setup, `rookie` + `yt-dlp --cookies-from-browser` fallback, and `0600` credential file permissions)
+ - Added zero-DevTools browser authentication (`--login` interactive Chrome/Edge/Brave sign-in window via local CDP that works with Chrome v20 App-Bound Encryption on Windows, plus `--login [browser]`, `--import-cookies <file>`, improved `--with-auto-cookies`, `[global].auto_cookies` config option, interactive first-run setup, `rookie` + `yt-dlp --cookies-from-browser` fallback, and `0600` credential file permissions)
  - Play songs while they are still downloading by streaming from `.part` files via `stream-source` (upstream PR #151)
  - Show real `yt-dlp` download progress, kill orphaned `yt-dlp` processes on playlist switch, and prioritize downloading the playing song first (upstream PR #150)
  - Reduced memory footprint (~100MB -> ~15MB RSS on Linux), shared single API client, cached local DB in memory, and added `max_concurrent_fetches` config option (upstream PR #149)
