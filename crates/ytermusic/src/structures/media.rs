@@ -13,10 +13,12 @@ use crate::{consts::CONFIG, shutdown, term::ManagerMessage};
 
 use super::sound_action::SoundAction;
 
+type CachedMediaMeta = (String, String, String, Option<String>, Option<Duration>);
+
 pub struct Media {
     controls: Option<MediaControls>,
 
-    current_meta: Option<(String, String, String, Option<Duration>)>,
+    current_meta: Option<CachedMediaMeta>,
     current_playback: Option<MediaPlayback>,
 }
 
@@ -51,31 +53,26 @@ impl Media {
         sink: &Player,
     ) -> Result<(), souvlaki::Error> {
         if let Some(e) = &mut self.controls {
+            let cover_url = current.as_ref().map(|video| video.thumbnail_url());
+            let duration = sink
+                .duration()
+                .map(|duration| Duration::from_secs(duration as u64));
             let media_meta = MediaMetadata {
                 title: current.as_ref().map(|video| video.title.as_str()),
                 album: current.as_ref().map(|video| video.album.as_str()),
                 artist: current.as_ref().map(|video| video.author.as_str()),
-                cover_url: None,
-                duration: sink
-                    .duration()
-                    .map(|duration| Duration::from_secs(duration as u64)),
+                cover_url: cover_url.as_deref(),
+                duration,
             };
-            if self.current_meta
-                != Some((
-                    media_meta.title.unwrap_or("").to_string(),
-                    media_meta.album.unwrap_or("").to_string(),
-                    media_meta.artist.unwrap_or("").to_string(),
-                    sink.duration()
-                        .map(|duration| Duration::from_secs(duration as u64)),
-                ))
-            {
-                self.current_meta = Some((
-                    media_meta.title.unwrap_or("").to_string(),
-                    media_meta.album.unwrap_or("").to_string(),
-                    media_meta.artist.unwrap_or("").to_string(),
-                    sink.duration()
-                        .map(|duration| Duration::from_secs(duration as u64)),
-                ));
+            let next_meta = (
+                media_meta.title.unwrap_or("").to_string(),
+                media_meta.album.unwrap_or("").to_string(),
+                media_meta.artist.unwrap_or("").to_string(),
+                cover_url.clone(),
+                duration,
+            );
+            if self.current_meta.as_ref() != Some(&next_meta) {
+                self.current_meta = Some(next_meta);
                 e.set_metadata(media_meta)?;
             }
             let playback = if sink.is_finished() {
@@ -100,49 +97,53 @@ impl Media {
 
 fn connect(mpris: &mut MediaControls, sender: Sender<SoundAction>) -> Result<(), Error> {
     mpris.attach(move |e| match e {
-        MediaControlEvent::Toggle | MediaControlEvent::Play | MediaControlEvent::Pause => {
-            sender.send(SoundAction::PlayPause).unwrap();
+        MediaControlEvent::Toggle => {
+            let _ = sender.send(SoundAction::PlayPause);
+        }
+        MediaControlEvent::Play => {
+            let _ = sender.send(SoundAction::Play);
+        }
+        MediaControlEvent::Pause => {
+            let _ = sender.send(SoundAction::Pause);
         }
         MediaControlEvent::Next => {
-            sender.send(SoundAction::Next(1)).unwrap();
+            let _ = sender.send(SoundAction::Next(1));
         }
         MediaControlEvent::Previous => {
-            sender.send(SoundAction::Previous(1)).unwrap();
+            let _ = sender.send(SoundAction::Previous(1));
         }
         MediaControlEvent::Stop => {
-            sender.send(SoundAction::Cleanup).unwrap();
+            let _ = sender.send(SoundAction::Cleanup);
         }
         MediaControlEvent::Seek(a) => match a {
             souvlaki::SeekDirection::Forward => {
-                sender.send(SoundAction::Forward).unwrap();
+                let _ = sender.send(SoundAction::Forward);
             }
             souvlaki::SeekDirection::Backward => {
-                sender.send(SoundAction::Backward).unwrap();
+                let _ = sender.send(SoundAction::Backward);
             }
         },
-        // TODO(functionnality): implement seek amount
-        MediaControlEvent::SeekBy(a, _b) => {
-            if a == SeekDirection::Forward {
-                sender.send(SoundAction::Forward).unwrap();
+        MediaControlEvent::SeekBy(dir, _delta) => {
+            if dir == SeekDirection::Forward {
+                let _ = sender.send(SoundAction::Forward);
             } else {
-                sender.send(SoundAction::Backward).unwrap();
+                let _ = sender.send(SoundAction::Backward);
             }
         }
-
         MediaControlEvent::SetPosition(a) => {
-            sender.send(SoundAction::SeekTo(a.0)).unwrap();
+            let _ = sender.send(SoundAction::SeekTo(a.0));
         }
-        MediaControlEvent::OpenUri(a) => {
-            todo!("Implement URI opening {a:?}")
+        MediaControlEvent::OpenUri(uri) => {
+            info!("Ignoring unsupported OpenUri: {uri}");
         }
         MediaControlEvent::Raise => {
-            todo!("Implement raise")
+            info!("Ignoring Raise event");
         }
         MediaControlEvent::Quit => {
             shutdown();
         }
         MediaControlEvent::SetVolume(e) => {
-            sender.send(SoundAction::SetVolume(e as f32)).unwrap();
+            let _ = sender.send(SoundAction::SetVolume(e as f32));
         }
     })
 }

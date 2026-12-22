@@ -21,16 +21,18 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
 
 ## Features and upcoming features
 
-- Play your Youtube Music Playlist and Supermix.
+- Play your YouTube Music playlists, Library, and Supermix.
 - Memory efficient (Around 20MB of RAM while fully loaded)
-- Cache all downloads and store them
-- Work even without connection (If musics were already downloaded)
-- Automatic background download manager
+- Cache all downloads locally with configurable LRU disk limits and offline playlist pinning
+- Work even without connection — offline playback fallback when cookies expire, with in-app re-login
+- Automatic background download manager with `.part` streaming while downloading
+- Daily-driver playback controls: non-destructive shuffle, repeat modes (Off / All / One), mute & hot-swappable audio output devices, session resume, queue editing (`n` next / `a` append / reorder / filter), Like/Dislike, Radio & Autoplay, Lyrics viewer, and Add-to-Playlist
+- Accessible, keyboard-first UI: built-in theme presets (`adaptive`, `high-contrast`, `light`, `colorblind`, `mono`), `NO_COLOR` support, optional ASCII icons, `/` inline filtering, `?` help overlay, configurable keybindings, and `ytermusic ctl` CLI remote control
 	### Check List 
 	- [x] Playlist selector
 	- [x] Error message display in the TUI
 	- [x] Enable connection less music playing
-	- [ ] Cache limit to not exceed some given disk space
+	- [x] Cache limit to not exceed some given disk space
 	- [x] A download limit to stop downloading after the queue is full
 	- [x] Mouse support
 	- [x] Search
@@ -125,28 +127,68 @@ YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple
 ## Building from source
 
 - Clone the repository
-- Install rust `https://rustup.rs` nightly
+- Install Rust via https://rustup.rs (stable toolchain)
 - Run `cargo build --release`
 - The executable is in `target/release/ytermusic.exe` or `target/release/ytermusic`
 
 ## Usage
 
+All shortcuts below are customizable under `[keybindings]` in `config.toml` (press <kbd>?</kbd> anytime in the app for the quick reference):
+
 - Use your mouse to <kbd>click</kbd> in lists if your terminal has mouse support
-- Press <kbd>Space</kbd> to play/pause
-- Press <kbd>Enter</kbd> to select a playlist or a music
-- Press <kbd>f</kbd> to search
-- Press <kbd>s</kbd> to shuffle
-- Press <kbd>r</kbd> to remove a music from the main playlist
-- Press <kbd>Arrow Right</kbd> or <kbd>\></kbd> to skip 5 seconds
-- Press <kbd>Arrow Left</kbd> or <kbd>\<</kbd> to go back 5 seconds
-- Press <kbd>CTRL</kbd> + <kbd>Arrow Right</kbd> or <kbd>CTRL</kbd> + <kbd>\></kbd> to go to the next song
-- Press <kbd>CTRL</kbd> + <kbd>Arrow Left</kbd> or <kbd>CTRL</kbd> + <kbd>\<</kbd> to go to the previous song
-- Press <kbd>+</kbd> for volume up
-- Press <kbd>-</kbd> for volume down
-- Press <kbd>Arrow down</kbd> to scroll down
-- Press <kbd>Arrow up</kbd> to scroll up
-- Press <kbd>ESC</kbd> to exit the current menu
-- Press <kbd>CTRL</kbd> + <kbd>C</kbd> or <kbd>CTRL</kbd> + <kbd>D</kbd> to exit
+- <kbd>Space</kbd>: play / pause
+- <kbd>Enter</kbd>: play / select (<kbd>i</kbd>: inspect playlist, <kbd>p</kbd>: pin playlist offline)
+- <kbd>f</kbd> / <kbd>/</kbd>: search YouTube Music & cache / filter current list
+- <kbd>s</kbd> / <kbd>R</kbd> / <kbd>A</kbd>: toggle non-destructive shuffle / cycle repeat (Off, All, One) / toggle autoplay radio
+- <kbd>+</kbd> (or <kbd>=</kbd>) / <kbd>-</kbd> / <kbd>m</kbd>: volume up / volume down / toggle mute
+- <kbd>Arrow Right</kbd> / <kbd>Arrow Left</kbd> (<kbd>\></kbd> / <kbd>\<</kbd>): seek +5s / -5s (<kbd>CTRL</kbd> + <kbd>Arrow Right</kbd>/<kbd>Arrow Left</kbd>: next / previous track)
+- <kbd>Arrow Up</kbd> / <kbd>Arrow Down</kbd> (<kbd>k</kbd> / <kbd>j</kbd>): scroll up / down (<kbd>PageUp</kbd>/<kbd>PageDown</kbd>, <kbd>Home</kbd>/<kbd>g</kbd>, <kbd>End</kbd>/<kbd>G</kbd>)
+- <kbd>K</kbd> / <kbd>J</kbd> (<kbd>Shift</kbd> + <kbd>Up</kbd>/<kbd>Down</kbd>): move track up / down in queue
+- <kbd>n</kbd> / <kbd>a</kbd>: queue track next / append to queue (in Search: <kbd>Alt</kbd>+<kbd>n</kbd> / <kbd>Alt</kbd>+<kbd>a</kbd> or <kbd>CTRL</kbd>+<kbd>Enter</kbd>)
+- <kbd>r</kbd> (<kbd>Delete</kbd>) / <kbd>D</kbd> / <kbd>C</kbd>: remove from queue (keeps cached file) / delete cached file from disk / clear queue
+- <kbd>u</kbd> / <kbd>x</kbd> / <kbd>P</kbd>: like / dislike / add track to a YouTube Music playlist
+- <kbd>w</kbd> / <kbd>y</kbd> / <kbd>o</kbd> / <kbd>F5</kbd>: start radio / view lyrics / switch audio output device / retry failed downloads
+- <kbd>?</kbd> / <kbd>ESC</kbd> / <kbd>q</kbd> (<kbd>CTRL</kbd> + <kbd>C</kbd> or <kbd>CTRL</kbd> + <kbd>D</kbd>): help overlay / close or go back / quit
+
+## Accessibility, Themes & Configuration
+
+YTerMusic respects `NO_COLOR=1` automatically (switching to monochrome bold/dim/underline/reversed indicators), uses non-color text cues (`> ` focus prefix, `[PLAYING]`/`[PAUSED]`/`[BUFFERING]`/`[cached]`/`[online]`/`[PIN]`), and auto-hides the volume bar on narrow terminals (`< 55` columns).
+
+Find your `config.toml` path with `ytermusic --files`. Existing configs remain 100% compatible; optional settings include:
+
+```toml
+[global]
+max_cache_size_mb = 2048    # LRU cache disk limit in MB (0 = unlimited; pinned playlists are protected)
+resume_last_session = false # true to auto-resume your previous queue and position on startup
+autoplay = false            # automatically enqueue related radio tracks at end of queue
+remote_control = true       # enable local `ytermusic ctl` remote control
+
+[player]
+# Presets: "default" (uses your custom styles), "adaptive", "high-contrast",
+#          "light", "colorblind" (Okabe-Ito), "mono"
+theme = "adaptive"
+ascii_icons = false         # pure ASCII status indicators (>, ||, v, !)
+show_footer_hints = true    # single-line keybinding & toast bar at the bottom
+terminal_title = true       # update terminal window title with the active track
+
+[keybindings]
+# Override any action using key names like "space", "F5", "ctrl+x", or single chars:
+play_pause = "space"
+help = "?"
+quit = "q"
+```
+
+## CLI Remote Control
+
+Control a running YTerMusic instance from scripts, status bars, or global window-manager hotkeys (secured via loopback `127.0.0.1` + owner-only token):
+
+```sh
+ytermusic ctl status         # human-readable now-playing status
+ytermusic ctl status --json  # JSON output for Waybar / Polybar / tmux / scripts
+ytermusic ctl play-pause     # also: play, pause, next, prev, mute, shuffle, repeat
+ytermusic ctl vol +5         # relative (+N / -N) or absolute (0..100) volume
+ytermusic --cache-status     # inspect cache disk usage, limits, and pinned playlists
+```
 
 ## How to fix common issues
 
@@ -169,6 +211,13 @@ ytermusic --files
 ## Changelog
 
 ```
+Beta b0.1.1f0.2
+ - Added daily-driver playback features: non-destructive shuffle, repeat modes (Off / All / One), mute toggle (`m`), hot-swappable audio output device picker (`o`), persistent session resume (`resume_last_session` and chooser entry), queue reordering (`K`/`J` / `Shift+Up/Down`), queue next/append (`n`/`a`), non-destructive remove-from-queue (`r`) vs confirmed cache delete (`D`), clear queue (`C`), and retry failed downloads (`F5`)
+ - Added YouTube Music interactive features: Like (`u`) / Dislike (`x`), Watch Radio (`w`) & Autoplay (`A`), Lyrics overlay (`y`), Add-to-Playlist picker (`P`), and offline playlist pinning (`p`) with LRU disk cache limits (`max_cache_size_mb`) and `--cache-status`
+ - Added major UX & accessibility upgrades: built-in theme presets (`adaptive`, `high-contrast`, `light`, `colorblind`, `mono`), `NO_COLOR` support, optional `ascii_icons`, non-color status & focus indicators, inline `/` list filtering, `?` help overlay, single-row footer hints & toast bar, terminal window title sync, responsive narrow-terminal layout, configurable `[keybindings]`, cursor-based Search input, offline fallback with in-app re-login (`L`) on expired cookies, and fixed track play/pause indicators + MPRIS cover art & Play/Pause events
+ - Added local CLI remote control (`ytermusic ctl status [--json]`, `play-pause`, `play`, `pause`, `next`, `prev`, `mute`, `shuffle`, `repeat`, `vol`)
+ - Modernized GitHub Actions release workflow (replaced deprecated upload action with `softprops/action-gh-release@v2`, added `workflow_dispatch` test builds, and updated macOS x86_64 runner)
+
 Beta b0.1.1f0.1
  - Added zero-DevTools browser authentication (`--login` interactive Chrome/Edge/Brave sign-in window via local CDP that works with Chrome v20 App-Bound Encryption on Windows, plus `--login [browser]`, `--import-cookies <file>`, improved `--with-auto-cookies`, `[global].auto_cookies` config option, interactive first-run setup, `rookie` + `yt-dlp --cookies-from-browser` fallback, and `0600` credential file permissions)
  - Play songs while they are still downloading by streaming from `.part` files via `stream-source` (upstream PR #151)

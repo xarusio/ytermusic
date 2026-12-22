@@ -27,14 +27,18 @@ pub static CACHE_DIR: Lazy<PathBuf> = Lazy::new(|| {
 
 pub static CONFIG: Lazy<config::Config> = Lazy::new(config::Config::new);
 
-pub const INTRODUCTION: &str = r#"Usage: ytermusic [options]
+pub const INTRODUCTION: &str = r#"Usage: ytermusic [options | ctl <command>]
 
-YTerMusic is a TUI based Youtube Music Player that aims to be as fast and simple as possible.
+YTerMusic is a TUI based YouTube Music Player that aims to be as fast and simple as possible.
 Run `ytermusic --login` to sign in using your browser session without DevTools, or configure "headers.txt" manually.
 More info at: https://github.com/xarusio/ytermusic
 
 Options:
         -h or --help                  Show this menu
+        ctl <command> [--json]        Control a running instance:
+                                      play-pause, play, pause, next, prev, mute,
+                                      shuffle, repeat, vol <+N|-N|0..100>, status
+        --cache-status                Show cache disk usage, limits, and pinned playlists
         --login [window|paste|browser] Sign in via browser window, guided paste, or browser cookies
         --import-cookies <file>       Import cookies from a Netscape cookies.txt, cURL, or headers file
         --with-auto-cookies [browser] Load cookies directly from your browser on launch
@@ -42,21 +46,19 @@ Options:
         --fix-db                      Fix the database in cache
         --clear-cache                 Erase all the files in cache
 
-Shortcuts:
+Default Shortcuts (customizable under [keybindings] in config.toml):
         Use your mouse to click in lists if your terminal has mouse support
-        Space                     play/pause
-        Enter                     select a playlist or a music
-        f                         search
-        s                         shuffle
-        r                         remove a music from the main playlist
-        Arrow Right or >          skip 5 seconds
-        Arrow Left or <           go back 5 seconds
-        CTRL + Arrow Right (>)    go to the next song
-        CTRL + Arrow Left  (<)    go to the previous song
-        +                         volume up
-        -                         volume down
-        Arrow down                scroll down
-        Arrow up                  scroll up
-        ESC                       exit the current menu
-        CTRL + C or CTRL + D      quit
+        Space                     play / pause
+        Enter                     play / select (i: inspect playlist, p: pin playlist offline)
+        f / /                     search YouTube Music & cache / filter current list
+        s / R / A                 toggle shuffle / cycle repeat (Off, All, One) / toggle autoplay
+        + / - / m                 volume up / volume down / toggle mute
+        Right / Left (> / <)      seek +5s / -5s (CTRL + Right/Left: next / previous track)
+        Up / Down (k / j)         scroll up / down (PgUp/PgDn, Home/g, End/G)
+        K / J (Shift + Up/Down)   move track up / down in queue
+        n / a                     queue track next / append to queue
+        r / D / C                 remove from queue / delete from cache / clear queue
+        u / x / P                 like / dislike / add track to YouTube Music playlist
+        w / y / o / F5            start radio / lyrics / audio output device / retry failed
+        ? / ESC / q (CTRL + C/D)  help overlay / close or go back / quit
 "#;
