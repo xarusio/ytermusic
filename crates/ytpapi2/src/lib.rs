@@ -5,8 +5,9 @@ use std::{
 };
 
 use json_extractor::{
-    extract_playlist_info, from_json, get_continuation, get_playlist, get_playlist_search,
-    get_video, get_video_from_album, Continuation,
+    extract_lyrics, extract_lyrics_browse_id, extract_playlist_info, extract_watch_playlist,
+    from_json, get_continuation, get_playlist, get_playlist_search, get_video,
+    get_video_from_album, Continuation,
 };
 use log::{debug, error, trace};
 pub use reqwest::header::HeaderMap;
@@ -19,7 +20,7 @@ use string_utils::StringUtils;
 mod json_extractor;
 mod string_utils;
 
-pub use json_extractor::YoutubeMusicVideoRef;
+pub use json_extractor::{Lyrics, YoutubeMusicVideoRef};
 
 pub const YT_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
@@ -525,6 +526,210 @@ impl YoutubeMusicInstance {
         }
         Ok(SearchResults { playlists, videos })
     }
+
+    async fn post_innertube(&self, route: &str, body: &Value) -> Result<Value> {
+        trace!("Innertube POST {route}");
+        let url = format!(
+            "{YTM_DOMAIN}/youtubei/v1/{route}?key={}&prettyPrint=false",
+            self.innertube_api_key
+        );
+        let response = self
+            .client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header(
+                "Authorization",
+                format!("SAPISIDHASH {}", self.compute_sapi_hash()),
+            )
+            .header("X-Origin", YTM_DOMAIN)
+            .header("Cookie", &self.cookies)
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(YoutubeMusicError::RequestError)?;
+
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(YoutubeMusicError::RequestError)?;
+        parse_innertube_response(route, status, &text)
+    }
+
+    pub async fn rate_song(&self, video_id: &str, status: LikeStatus) -> Result<()> {
+        let body = build_rate_song_body(&self.client_version, self.account_id.as_deref(), video_id);
+        self.post_innertube(status.route(), &body).await?;
+        Ok(())
+    }
+
+    pub async fn get_watch_playlist(
+        &self,
+        video_id: &str,
+        limit: usize,
+    ) -> Result<Vec<YoutubeMusicVideoRef>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let body =
+            build_watch_playlist_body(&self.client_version, self.account_id.as_deref(), video_id);
+        let json = self.post_innertube("next", &body).await?;
+        Ok(extract_watch_playlist(&json, video_id, limit))
+    }
+
+    pub async fn get_lyrics(&self, video_id: &str) -> Result<Option<Lyrics>> {
+        let next_body = build_next_body(&self.client_version, self.account_id.as_deref(), video_id);
+        let next_json = self.post_innertube("next", &next_body).await?;
+        let Some(browse_id) = extract_lyrics_browse_id(&next_json) else {
+            return Ok(None);
+        };
+        let browse_body =
+            build_browse_body(&self.client_version, self.account_id.as_deref(), &browse_id);
+        let browse_json = self.post_innertube("browse", &browse_body).await?;
+        Ok(extract_lyrics(&browse_json))
+    }
+
+    pub async fn add_to_playlist(&self, playlist_id: &str, video_id: &str) -> Result<()> {
+        let normalized = normalize_playlist_id(playlist_id);
+        if normalized.is_empty() {
+            return Err(YoutubeMusicError::Other(
+                "Playlist ID cannot be empty".to_string(),
+            ));
+        }
+        let body = build_add_to_playlist_body(
+            &self.client_version,
+            self.account_id.as_deref(),
+            normalized,
+            video_id,
+        );
+        let json = self.post_innertube("browse/edit_playlist", &body).await?;
+        if json.get("status").and_then(Value::as_str) == Some("STATUS_FAILED") {
+            error!("Error in add_to_playlist: {json:?}");
+            return Err(YoutubeMusicError::YoutubeMusicError(json));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LikeStatus {
+    Like,
+    Dislike,
+    Indifferent,
+}
+
+impl LikeStatus {
+    fn route(self) -> &'static str {
+        match self {
+            LikeStatus::Like => "like/like",
+            LikeStatus::Dislike => "like/dislike",
+            LikeStatus::Indifferent => "like/removelike",
+        }
+    }
+}
+
+pub fn normalize_playlist_id(browse_id: &str) -> &str {
+    let trimmed = browse_id.trim();
+    trimmed.strip_prefix("VL").unwrap_or(trimmed)
+}
+
+pub fn is_editable_playlist_id(browse_id: &str) -> bool {
+    let id = normalize_playlist_id(browse_id);
+    id.starts_with("PL") && id.len() > 2 && !id.chars().any(char::is_whitespace)
+}
+
+fn build_context(client_version: &str, account_id: Option<&str>) -> Value {
+    let mut context = serde_json::json!({
+        "client": {
+            "clientName": "WEB_REMIX",
+            "clientVersion": client_version,
+        }
+    });
+    if let Some(id) = account_id.filter(|id| !id.is_empty()) {
+        context["user"] = serde_json::json!({
+            "onBehalfOfUser": id,
+        });
+    }
+    context
+}
+
+fn build_rate_song_body(client_version: &str, account_id: Option<&str>, video_id: &str) -> Value {
+    serde_json::json!({
+        "context": build_context(client_version, account_id),
+        "target": {
+            "videoId": video_id,
+        }
+    })
+}
+
+fn build_watch_playlist_body(
+    client_version: &str,
+    account_id: Option<&str>,
+    video_id: &str,
+) -> Value {
+    serde_json::json!({
+        "context": build_context(client_version, account_id),
+        "videoId": video_id,
+        "playlistId": format!("RDAMVM{video_id}"),
+        "isAudioOnly": true,
+        "enablePersistentPlaylistPanel": true,
+    })
+}
+
+fn build_next_body(client_version: &str, account_id: Option<&str>, video_id: &str) -> Value {
+    serde_json::json!({
+        "context": build_context(client_version, account_id),
+        "videoId": video_id,
+    })
+}
+
+fn build_browse_body(client_version: &str, account_id: Option<&str>, browse_id: &str) -> Value {
+    serde_json::json!({
+        "context": build_context(client_version, account_id),
+        "browseId": browse_id,
+    })
+}
+
+fn build_add_to_playlist_body(
+    client_version: &str,
+    account_id: Option<&str>,
+    playlist_id: &str,
+    video_id: &str,
+) -> Value {
+    serde_json::json!({
+        "context": build_context(client_version, account_id),
+        "playlistId": normalize_playlist_id(playlist_id),
+        "actions": [
+            {
+                "action": "ACTION_ADD_VIDEO",
+                "addedVideoId": video_id,
+            }
+        ]
+    })
+}
+
+fn parse_innertube_response(route: &str, status: reqwest::StatusCode, text: &str) -> Result<Value> {
+    if !status.is_success() {
+        if let Ok(json) = serde_json::from_str::<Value>(text) {
+            if json.get("error").is_some() {
+                error!("Error in POST {route} (HTTP {status}): {json:?}");
+                return Err(YoutubeMusicError::YoutubeMusicError(json));
+            }
+        }
+        error!("HTTP error in POST {route}: {status} - {text}");
+        return Err(YoutubeMusicError::Other(format!(
+            "HTTP {status} from {route}: {text}"
+        )));
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    let json: Value = serde_json::from_str(text).map_err(YoutubeMusicError::SerdeJson)?;
+    debug!("POST {route} response: {json}");
+    if json.get("error").is_some() {
+        error!("Error in POST {route}: {json:?}");
+        return Err(YoutubeMusicError::YoutubeMusicError(json));
+    }
+    Ok(json)
 }
 
 fn parse_playlist(playlist_json: &Value) -> Result<Vec<YoutubeMusicVideoRef>> {
@@ -672,5 +877,495 @@ mod unit_tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn thumbnail_url_returns_hqdefault_for_video_id() {
+        let video = YoutubeMusicVideoRef {
+            title: "Song".to_string(),
+            author: "Artist".to_string(),
+            album: "Album".to_string(),
+            video_id: "dQw4w9WgXcQ".to_string(),
+            duration: "3:33".to_string(),
+        };
+        assert_eq!(
+            video.thumbnail_url(),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        );
+    }
+
+    #[test]
+    fn normalize_and_is_editable_playlist_id_rules() {
+        assert_eq!(normalize_playlist_id("VLPLabc123"), "PLabc123");
+        assert_eq!(normalize_playlist_id("PLabc123"), "PLabc123");
+        assert_eq!(normalize_playlist_id("  VLPLxyz  "), "PLxyz");
+        assert_eq!(normalize_playlist_id("VLLM"), "LM");
+        assert_eq!(normalize_playlist_id("LM"), "LM");
+        assert_eq!(normalize_playlist_id("VL"), "");
+        assert_eq!(normalize_playlist_id(""), "");
+        assert_eq!(normalize_playlist_id("VLVLPL123"), "VLPL123");
+
+        assert!(is_editable_playlist_id("VLPL1234567890abcdef"));
+        assert!(is_editable_playlist_id("PL1234567890abcdef"));
+        assert!(is_editable_playlist_id("  VLPLmy_list-1  "));
+
+        assert!(!is_editable_playlist_id("VLLM"));
+        assert!(!is_editable_playlist_id("LM"));
+        assert!(!is_editable_playlist_id("RDAMVMdQw4w9WgXcQ"));
+        assert!(!is_editable_playlist_id("VLRDAMPL123"));
+        assert!(!is_editable_playlist_id("FEmusic_liked_playlists"));
+        assert!(!is_editable_playlist_id("FEmusic_home"));
+        assert!(!is_editable_playlist_id("UCiMhD4jzUqG-IgPzUmmytRQ"));
+        assert!(!is_editable_playlist_id("MPREb_123456789"));
+        assert!(!is_editable_playlist_id("OLAK5uy_123456789"));
+        assert!(!is_editable_playlist_id(""));
+        assert!(!is_editable_playlist_id("   "));
+        assert!(!is_editable_playlist_id("VL"));
+        assert!(!is_editable_playlist_id("PL"));
+        assert!(!is_editable_playlist_id("VLPL"));
+    }
+
+    #[test]
+    fn extract_watch_playlist_parses_filters_seed_dedups_and_limits() {
+        let sample = serde_json::json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [
+                                {
+                                    "tabRenderer": {
+                                        "title": "Up next",
+                                        "content": {
+                                            "musicQueueRenderer": {
+                                                "content": {
+                                                    "playlistPanelRenderer": {
+                                                        "contents": [
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "title": { "runs": [{ "text": "Seed Song" }] },
+                                                                    "shortBylineText": { "runs": [{ "text": "Seed Artist" }] },
+                                                                    "lengthText": { "runs": [{ "text": "4:00" }] },
+                                                                    "videoId": "seed_vid"
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "title": { "runs": [{ "text": "Blinding Lights" }] },
+                                                                    "longBylineText": {
+                                                                        "runs": [
+                                                                            { "text": "The Weeknd" },
+                                                                            { "text": " • " },
+                                                                            {
+                                                                                "text": "After Hours",
+                                                                                "navigationEndpoint": {
+                                                                                    "browseEndpoint": {
+                                                                                        "browseId": "MPREb_after_hours",
+                                                                                        "browseEndpointContextSupportedConfigs": {
+                                                                                            "browseEndpointContextMusicConfig": {
+                                                                                                "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                            { "text": " • " },
+                                                                            { "text": "2020" }
+                                                                        ]
+                                                                    },
+                                                                    "shortBylineText": { "runs": [{ "text": "The Weeknd" }] },
+                                                                    "lengthText": { "runs": [{ "text": "3:20" }] },
+                                                                    "videoId": "vid_1"
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoWrapperRenderer": {
+                                                                    "primaryRenderer": {
+                                                                        "playlistPanelVideoRenderer": {
+                                                                            "title": { "runs": [{ "text": "Blank Space" }] },
+                                                                            "longBylineText": {
+                                                                                "runs": [
+                                                                                    { "text": "Taylor Swift" },
+                                                                                    { "text": " • " },
+                                                                                    {
+                                                                                        "text": "1989",
+                                                                                        "navigationEndpoint": {
+                                                                                            "browseEndpoint": {
+                                                                                                "browseId": "MPREb_1989"
+                                                                                            }
+                                                                                        }
+                                                                                    },
+                                                                                    { "text": " • " },
+                                                                                    { "text": "2014" }
+                                                                                ]
+                                                                            },
+                                                                            "lengthText": { "simpleText": "3:51" },
+                                                                            "videoId": "vid_2"
+                                                                        }
+                                                                    },
+                                                                    "counterpart": [
+                                                                        {
+                                                                            "counterpartRenderer": {
+                                                                                "playlistPanelVideoRenderer": {
+                                                                                    "title": { "runs": [{ "text": "Blank Space (Video)" }] },
+                                                                                    "shortBylineText": { "runs": [{ "text": "Taylor Swift" }] },
+                                                                                    "videoId": "vid_2_counterpart"
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    ]
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "title": { "runs": [{ "text": "Blinding Lights (Duplicate)" }] },
+                                                                    "shortBylineText": { "runs": [{ "text": "The Weeknd" }] },
+                                                                    "lengthText": { "runs": [{ "text": "3:22" }] },
+                                                                    "videoId": "vid_1"
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "title": { "runs": [{ "text": "Tiny Desk Concert" }] },
+                                                                    "longBylineText": {
+                                                                        "runs": [
+                                                                            { "text": "NPR Music" },
+                                                                            { "text": " • " },
+                                                                            { "text": "15M views" },
+                                                                            { "text": " • " },
+                                                                            { "text": "420K likes" }
+                                                                        ]
+                                                                    },
+                                                                    "videoId": "vid_3"
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "title": { "runs": [{ "text": "Get Lucky" }] },
+                                                                    "longBylineText": {
+                                                                        "runs": [
+                                                                            { "text": "Daft Punk" },
+                                                                            { "text": " & " },
+                                                                            { "text": "Pharrell Williams" },
+                                                                            { "text": " • " },
+                                                                            { "text": "Random Access Memories" },
+                                                                            { "text": " • " },
+                                                                            { "text": "2013" }
+                                                                        ]
+                                                                    },
+                                                                    "lengthText": { "runs": [{ "text": "6:09" }] },
+                                                                    "videoId": "vid_4"
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "title": { "runs": [{ "text": "Missing Video ID" }] }
+                                                                }
+                                                            }
+                                                        ]
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+
+        let all = extract_watch_playlist(&sample, "seed_vid", 20);
+        assert_eq!(all.len(), 4);
+
+        assert_eq!(
+            all[0],
+            YoutubeMusicVideoRef {
+                title: "Blinding Lights".to_string(),
+                author: "The Weeknd".to_string(),
+                album: "After Hours".to_string(),
+                video_id: "vid_1".to_string(),
+                duration: "3:20".to_string(),
+            }
+        );
+        assert_eq!(
+            all[1],
+            YoutubeMusicVideoRef {
+                title: "Blank Space".to_string(),
+                author: "Taylor Swift".to_string(),
+                album: "1989".to_string(),
+                video_id: "vid_2".to_string(),
+                duration: "3:51".to_string(),
+            }
+        );
+        assert_eq!(
+            all[2],
+            YoutubeMusicVideoRef {
+                title: "Tiny Desk Concert".to_string(),
+                author: "NPR Music".to_string(),
+                album: "".to_string(),
+                video_id: "vid_3".to_string(),
+                duration: "".to_string(),
+            }
+        );
+        assert_eq!(
+            all[3],
+            YoutubeMusicVideoRef {
+                title: "Get Lucky".to_string(),
+                author: "Daft Punk & Pharrell Williams".to_string(),
+                album: "Random Access Memories".to_string(),
+                video_id: "vid_4".to_string(),
+                duration: "6:09".to_string(),
+            }
+        );
+
+        let limited = extract_watch_playlist(&sample, "seed_vid", 2);
+        assert_eq!(limited.len(), 2);
+        assert_eq!(limited[0].video_id, "vid_1");
+        assert_eq!(limited[1].video_id, "vid_2");
+
+        assert!(extract_watch_playlist(&sample, "seed_vid", 0).is_empty());
+    }
+
+    #[test]
+    fn extract_lyrics_browse_id_finds_mplyt_and_handles_missing_or_unselectable() {
+        let with_lyrics = serde_json::json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [
+                                { "tabRenderer": { "title": "Up next" } },
+                                {
+                                    "tabRenderer": {
+                                        "title": "Lyrics",
+                                        "endpoint": {
+                                            "browseEndpoint": {
+                                                "browseId": "MPLYt_abc123xyz"
+                                            }
+                                        }
+                                    }
+                                },
+                                {
+                                    "tabRenderer": {
+                                        "title": "Related",
+                                        "endpoint": {
+                                            "browseEndpoint": {
+                                                "browseId": "MPTRt_related999"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            extract_lyrics_browse_id(&with_lyrics).as_deref(),
+            Some("MPLYt_abc123xyz")
+        );
+
+        let without_lyrics = serde_json::json!({
+            "tabs": [
+                { "tabRenderer": { "title": "Up next" } },
+                { "tabRenderer": { "title": "Lyrics", "unselectable": true } },
+                {
+                    "tabRenderer": {
+                        "title": "Related",
+                        "endpoint": { "browseEndpoint": { "browseId": "MPTRt_related999" } }
+                    }
+                }
+            ]
+        });
+        assert_eq!(extract_lyrics_browse_id(&without_lyrics), None);
+
+        let unselectable_with_endpoint = serde_json::json!({
+            "tabs": [
+                {
+                    "tabRenderer": {
+                        "title": "Lyrics",
+                        "unselectable": true,
+                        "endpoint": { "browseEndpoint": { "browseId": "MPLYt_disabled" } }
+                    }
+                }
+            ]
+        });
+        assert_eq!(extract_lyrics_browse_id(&unselectable_with_endpoint), None);
+    }
+
+    #[test]
+    fn extract_lyrics_parses_shelf_with_and_without_footer_and_empty() {
+        let with_source = serde_json::json!({
+            "contents": {
+                "sectionListRenderer": {
+                    "contents": [
+                        {
+                            "musicDescriptionShelfRenderer": {
+                                "description": {
+                                    "runs": [
+                                        { "text": "Line 1\nLine 2\n" },
+                                        { "text": "\nLine 3" }
+                                    ]
+                                },
+                                "footer": {
+                                    "runs": [
+                                        { "text": "Source: LyricFind" }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+        assert_eq!(
+            extract_lyrics(&with_source),
+            Some(Lyrics {
+                text: "Line 1\nLine 2\n\nLine 3".to_string(),
+                source: Some("Source: LyricFind".to_string()),
+            })
+        );
+
+        let without_source = serde_json::json!({
+            "musicDescriptionShelfRenderer": {
+                "description": { "simpleText": "Instrumental chorus\nSecond line" }
+            }
+        });
+        assert_eq!(
+            extract_lyrics(&without_source),
+            Some(Lyrics {
+                text: "Instrumental chorus\nSecond line".to_string(),
+                source: None,
+            })
+        );
+
+        let empty_description = serde_json::json!({
+            "musicDescriptionShelfRenderer": {
+                "description": { "runs": [{ "text": "   \n\t  " }] },
+                "footer": { "runs": [{ "text": "Source: LyricFind" }] }
+            }
+        });
+        assert_eq!(extract_lyrics(&empty_description), None);
+
+        let no_shelf = serde_json::json!({
+            "contents": {
+                "messageRenderer": {
+                    "text": { "runs": [{ "text": "Lyrics not available" }] }
+                }
+            }
+        });
+        assert_eq!(extract_lyrics(&no_shelf), None);
+    }
+
+    #[test]
+    fn rate_song_routes_and_payload_with_account_id_and_special_chars() {
+        assert_eq!(LikeStatus::Like.route(), "like/like");
+        assert_eq!(LikeStatus::Dislike.route(), "like/dislike");
+        assert_eq!(LikeStatus::Indifferent.route(), "like/removelike");
+
+        let plain = build_rate_song_body("1.20260101.01.00", None, "dQw4w9WgXcQ");
+        assert_eq!(plain["context"]["client"]["clientName"], "WEB_REMIX");
+        assert_eq!(
+            plain["context"]["client"]["clientVersion"],
+            "1.20260101.01.00"
+        );
+        assert!(plain["context"].get("user").is_none());
+        assert_eq!(plain["target"]["videoId"], "dQw4w9WgXcQ");
+
+        let special_video = "vid\"with\\quotes\nand_ユニコード";
+        let special_acct = "acct\"123\\brand";
+        let special_ver = "1.2026\"ver\\1";
+        let body = build_rate_song_body(special_ver, Some(special_acct), special_video);
+        let serialized = body.to_string();
+        let reparsed: Value = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(reparsed["context"]["client"]["clientName"], "WEB_REMIX");
+        assert_eq!(reparsed["context"]["client"]["clientVersion"], special_ver);
+        assert_eq!(reparsed["context"]["user"]["onBehalfOfUser"], special_acct);
+        assert_eq!(reparsed["target"]["videoId"], special_video);
+
+        let empty_acct = build_rate_song_body("1.0", Some(""), "abc");
+        assert!(empty_acct["context"].get("user").is_none());
+    }
+
+    #[test]
+    fn add_to_playlist_payload_normalizes_id_handles_account_id_and_special_chars() {
+        let body = build_add_to_playlist_body("1.2026.01", None, "VLPLabc_123", "vid_999");
+        assert_eq!(body["context"]["client"]["clientName"], "WEB_REMIX");
+        assert_eq!(body["context"]["client"]["clientVersion"], "1.2026.01");
+        assert!(body["context"].get("user").is_none());
+        assert_eq!(body["playlistId"], "PLabc_123");
+        assert_eq!(
+            body["actions"],
+            serde_json::json!([
+                {
+                    "action": "ACTION_ADD_VIDEO",
+                    "addedVideoId": "vid_999"
+                }
+            ])
+        );
+
+        let special_pl = "VLPLspecial\"id\\with\nnewline";
+        let special_vid = "vid\"\\emoji🎵";
+        let special_acct = "brand\"acct\\42";
+        let body_with_acct =
+            build_add_to_playlist_body("1.2026.01", Some(special_acct), special_pl, special_vid);
+        let reparsed: Value = serde_json::from_str(&body_with_acct.to_string()).unwrap();
+        assert_eq!(reparsed["playlistId"], "PLspecial\"id\\with\nnewline");
+        assert_eq!(reparsed["context"]["user"]["onBehalfOfUser"], special_acct);
+        assert_eq!(reparsed["actions"][0]["action"], "ACTION_ADD_VIDEO");
+        assert_eq!(reparsed["actions"][0]["addedVideoId"], special_vid);
+    }
+
+    #[test]
+    fn watch_playlist_payload_sets_rdamvm_and_audio_flags() {
+        let body = build_watch_playlist_body("1.2026.01", Some("brand_1"), "abc123");
+        assert_eq!(body["context"]["client"]["clientName"], "WEB_REMIX");
+        assert_eq!(body["context"]["user"]["onBehalfOfUser"], "brand_1");
+        assert_eq!(body["videoId"], "abc123");
+        assert_eq!(body["playlistId"], "RDAMVMabc123");
+        assert_eq!(body["isAudioOnly"], true);
+        assert_eq!(body["enablePersistentPlaylistPanel"], true);
+    }
+
+    #[test]
+    fn parse_innertube_response_validates_http_and_json_errors() {
+        let ok = parse_innertube_response("like/like", reqwest::StatusCode::OK, r#"{"ok":true}"#)
+            .unwrap();
+        assert_eq!(ok["ok"], true);
+
+        let empty_ok =
+            parse_innertube_response("like/removelike", reqwest::StatusCode::NO_CONTENT, "")
+                .unwrap();
+        assert!(empty_ok.is_null());
+
+        let json_err = parse_innertube_response(
+            "like/like",
+            reqwest::StatusCode::OK,
+            r#"{"error":{"code":400,"message":"Invalid argument"}}"#,
+        );
+        assert!(matches!(
+            json_err,
+            Err(YoutubeMusicError::YoutubeMusicError(_))
+        ));
+
+        let http_json_err = parse_innertube_response(
+            "like/like",
+            reqwest::StatusCode::UNAUTHORIZED,
+            r#"{"error":{"code":401,"message":"Unauthenticated"}}"#,
+        );
+        assert!(matches!(
+            http_json_err,
+            Err(YoutubeMusicError::YoutubeMusicError(_))
+        ));
+
+        let http_plain_err = parse_innertube_response(
+            "browse/edit_playlist",
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+        );
+        assert!(matches!(http_plain_err, Err(YoutubeMusicError::Other(_))));
     }
 }
