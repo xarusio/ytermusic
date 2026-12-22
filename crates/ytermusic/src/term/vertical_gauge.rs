@@ -1,19 +1,25 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Style},
+    style::Style,
     widgets::{Block, Widget},
 };
+
+use crate::utils::invert;
 
 pub struct VerticalGauge<'a> {
     block: Option<Block<'a>>,
     ratio: f64,
     style: Style,
     gauge_style: Style,
+    label: Option<String>,
 }
 
 impl<'a> Widget for VerticalGauge<'a> {
     fn render(mut self, area: Rect, buf: &mut Buffer) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
         buf.set_style(area, self.style);
         let gauge_area = match self.block.take() {
             Some(b) => {
@@ -23,54 +29,60 @@ impl<'a> Widget for VerticalGauge<'a> {
             }
             None => area,
         };
-        buf.set_style(gauge_area, self.gauge_style);
-        if gauge_area.height < 1 {
+        if gauge_area.height == 0 || gauge_area.width == 0 {
             return;
         }
 
-        // compute label value and its position
-        // label is put at the center of the gauge_area
-        let label = {
-            let pct = f64::round(self.ratio * 100.0);
-            format!("{pct}%")
+        let unfilled_style = self.gauge_style;
+        let filled_style = invert(self.gauge_style);
+
+        let ratio = if self.ratio.is_nan() {
+            0.0
+        } else {
+            self.ratio.clamp(0.0, 1.0)
         };
-        let clamped_label_width = gauge_area.width.min(label.len() as u16);
-        let label_col = gauge_area.left() + (gauge_area.width - clamped_label_width) / 2;
+
+        // Compute label value and centered position safely for arbitrary UTF-8 and tiny sizes.
+        let label = self
+            .label
+            .unwrap_or_else(|| format!("{}%", (ratio * 100.0).round() as u16));
+        let label_chars: Vec<char> = label.chars().collect();
+        let clamped_len = (gauge_area.width as usize).min(label_chars.len());
+        let label_col = gauge_area.left() + (gauge_area.width - clamped_len as u16) / 2;
         let label_row = gauge_area.top() + gauge_area.height / 2;
 
-        // the gauge will be filled proportionally to the ratio
-        let filled_height = f64::from(gauge_area.height) * self.ratio;
-        let end = gauge_area.bottom() - filled_height.round() as u16;
+        // Fill from bottom up proportionally to `ratio`.
+        let filled_rows =
+            ((f64::from(gauge_area.height) * ratio).round() as u16).min(gauge_area.height);
+        let end = gauge_area
+            .bottom()
+            .saturating_sub(filled_rows)
+            .max(gauge_area.top());
+
         for y in gauge_area.top()..end {
-            // render the filled area (left to end)
             for x in gauge_area.left()..gauge_area.right() {
-                buf.get_mut(x, y)
-                    .set_symbol(" ")
-                    .set_bg(self.gauge_style.bg.unwrap_or(Color::Reset))
-                    .set_fg(self.gauge_style.fg.unwrap_or(Color::Reset));
+                let cell = buf.get_mut(x, y);
+                cell.reset();
+                cell.set_symbol(" ").set_style(unfilled_style);
             }
         }
         for y in end..gauge_area.bottom() {
-            // render the empty area (end to right)
             for x in gauge_area.left()..gauge_area.right() {
-                buf.get_mut(x, y)
-                    .set_symbol(" ")
-                    .set_bg(self.gauge_style.fg.unwrap_or(Color::Reset))
-                    .set_fg(self.gauge_style.bg.unwrap_or(Color::Reset));
+                let cell = buf.get_mut(x, y);
+                cell.reset();
+                cell.set_symbol(" ").set_style(filled_style);
             }
         }
-        for x in label_col..label_col + clamped_label_width {
-            if gauge_area.height / 2 > end.saturating_sub(2) {
-                buf.get_mut(x, label_row)
-                    .set_symbol(&label[(x - label_col) as usize..(x - label_col + 1) as usize])
-                    .set_bg(self.gauge_style.fg.unwrap_or(Color::Reset))
-                    .set_fg(self.gauge_style.bg.unwrap_or(Color::Reset));
-            } else {
-                buf.get_mut(x, label_row)
-                    .set_symbol(&label[(x - label_col) as usize..(x - label_col + 1) as usize])
-                    .set_bg(self.gauge_style.bg.unwrap_or(Color::Reset))
-                    .set_fg(self.gauge_style.fg.unwrap_or(Color::Reset));
-            }
+
+        let label_style = if label_row >= end {
+            filled_style
+        } else {
+            unfilled_style
+        };
+        for (i, ch) in label_chars.iter().take(clamped_len).enumerate() {
+            let x = label_col + i as u16;
+            let cell = buf.get_mut(x, label_row);
+            cell.set_char(*ch).set_style(label_style);
         }
     }
 }
@@ -82,6 +94,7 @@ impl<'a> Default for VerticalGauge<'a> {
             ratio: 0.0,
             style: Style::default(),
             gauge_style: Style::default(),
+            label: None,
         }
     }
 }
@@ -92,18 +105,81 @@ impl<'a> VerticalGauge<'a> {
         self
     }
 
-    /// Sets ratio ([0.0, 1.0]) directly.
+    /// Sets ratio (`[0.0, 1.0]`), clamping out-of-range or NaN values safely.
     pub fn ratio(mut self, ratio: f64) -> VerticalGauge<'a> {
-        assert!(
-            (0.0..=1.0).contains(&ratio),
-            "Ratio should be between 0 and 1 inclusively."
-        );
-        self.ratio = ratio;
+        self.ratio = if ratio.is_nan() {
+            0.0
+        } else {
+            ratio.clamp(0.0, 1.0)
+        };
         self
     }
 
     pub fn gauge_style(mut self, style: Style) -> VerticalGauge<'a> {
         self.gauge_style = style;
         self
+    }
+
+    /// Overrides the centered label (e.g. `"MUTE"` when muted).
+    pub fn label(mut self, label: impl Into<String>) -> VerticalGauge<'a> {
+        self.label = Some(label.into());
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{
+        buffer::Buffer,
+        layout::Rect,
+        style::{Color, Modifier, Style},
+        widgets::{Block, Borders, Widget},
+    };
+
+    use super::VerticalGauge;
+    use crate::utils::test_support::with_no_color_env;
+
+    #[test]
+    fn vertical_gauge_handles_tiny_dimensions_without_panicking() {
+        for (w, h) in [(0, 0), (1, 1), (2, 2), (3, 3), (4, 2), (2, 4), (10, 1)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            VerticalGauge::default()
+                .block(Block::default().title(" Volume ").borders(Borders::ALL))
+                .ratio(0.5)
+                .render(area, &mut buf);
+        }
+    }
+
+    #[test]
+    fn vertical_gauge_renders_custom_mute_label() {
+        let area = Rect::new(0, 0, 10, 8);
+        let mut buf = Buffer::empty(area);
+        VerticalGauge::default()
+            .block(Block::default().title(" Volume ").borders(Borders::ALL))
+            .ratio(0.0)
+            .label("MUTE")
+            .render(area, &mut buf);
+
+        let mid_row = 1 + (8 - 2) / 2;
+        let line: String = (1..9).map(|x| buf.get(x, mid_row).symbol()).collect();
+        assert!(line.contains("MUTE"), "expected MUTE in row, got: {line:?}");
+    }
+
+    #[test]
+    fn vertical_gauge_uses_reversed_modifier_for_mono_and_no_color() {
+        with_no_color_env(Some("1"), || {
+            let area = Rect::new(0, 0, 10, 8);
+            let mut buf = Buffer::empty(area);
+            VerticalGauge::default()
+                .block(Block::default().borders(Borders::ALL))
+                .gauge_style(Style::default().fg(Color::Green))
+                .ratio(0.5)
+                .render(area, &mut buf);
+
+            // Top inner row (unfilled) should NOT be reversed; bottom inner row (filled) SHOULD be reversed.
+            assert!(!buf.get(2, 1).modifier.contains(Modifier::REVERSED));
+            assert!(buf.get(2, 6).modifier.contains(Modifier::REVERSED));
+        });
     }
 }

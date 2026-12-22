@@ -65,9 +65,45 @@ pub fn try_get_cookies() -> Option<String> {
     cookies.clone()
 }
 
+pub fn clear_runtime_cookies() {
+    if let Ok(mut cookies) = COOKIES.write() {
+        *cookies = None;
+    }
+}
+
 fn init_logging() {
     let _ = std::fs::write(get_log_file_path(), "# YTerMusic log file\n\n");
     init().expect("Failed to initialize logger");
+}
+
+fn print_cache_status() {
+    DATABASE.load();
+    let track_count = DATABASE.read().len();
+    let bytes = ::database::cache_disk_usage_bytes(&CACHE_DIR);
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    let max_mb = CONFIG.global.max_cache_size_mb;
+    let limit = if max_mb == 0 {
+        "unlimited".to_string()
+    } else {
+        format!("{max_mb} MB")
+    };
+    let meta = ::database::load_cache_meta(&CACHE_DIR);
+
+    println!("# YTerMusic cache status");
+    println!(" - Cache directory: {}", CACHE_DIR.display());
+    println!(" - Disk usage: {mb:.2} MB ({bytes} bytes)");
+    println!(" - Cached tracks: {track_count}");
+    println!(" - Configured max_cache_size_mb: {limit}");
+    if meta.pinned_playlists.is_empty() {
+        println!(" - Pinned playlists: none");
+    } else {
+        let mut names: Vec<_> = meta.pinned_playlists.iter().collect();
+        names.sort_by_key(|(a, _)| *a);
+        println!(" - Pinned playlists ({}):", names.len());
+        for (name, ids) in names {
+            println!("   * {name} ({} tracks)", ids.len());
+        }
+    }
 }
 
 fn main() {
@@ -75,6 +111,18 @@ fn main() {
         match arg.as_str() {
             "-h" | "--help" => {
                 println!("{}", INTRODUCTION);
+                return;
+            }
+            "ctl" => {
+                let rest: Vec<String> = std::env::args().skip(2).collect();
+                if let Err(e) = remote::run_ctl_command(&rest) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "--cache-status" => {
+                print_cache_status();
                 return;
             }
             "--files" => {
@@ -139,6 +187,8 @@ fn main() {
             e => {
                 println!("Unknown argument `{e}`");
                 println!("Here are the available arguments:");
+                println!(" - ctl <command> [--json]: Control a running YTerMusic instance");
+                println!(" - --cache-status: Show cache disk usage, limits, and pinned playlists");
                 println!(" - --login [browser]: Extract & save YouTube Music cookies");
                 println!(" - --import-cookies <file>: Import cookies from file");
                 println!(" - --with-auto-cookies [browser]: Load browser cookies on launch");
@@ -177,6 +227,7 @@ fn main() {
     panic::set_hook(Box::new(|e| {
         println!("{e}");
         error!("{e}");
+        remote::cleanup_control_file();
         shutdown();
     }));
     app_start();
@@ -199,9 +250,18 @@ async fn app_start_main(updater_r: Receiver<ManagerMessage>, updater_s: Sender<M
                 );
             }
             _ => {
-                println!("yt-dlp not found in PATH");
-                println!("get it at https://github.com/yt-dlp/yt-dlp or set downloader = \"rusty_ytdl\" in config");
-                std::io::stdin().read_line(&mut String::new()).unwrap();
+                println!("yt-dlp was not found in your PATH.");
+                println!("Install yt-dlp using one of the commands below:");
+                println!("  Windows: winget install yt-dlp.yt-dlp   (or: scoop install yt-dlp)");
+                println!("  macOS:   brew install yt-dlp");
+                println!("  Linux:   pipx install yt-dlp            (or your distro package manager, e.g. apt/pacman/dnf)");
+                println!("More info: https://github.com/yt-dlp/yt-dlp");
+                println!(
+                    "Alternatively, set `downloader = \"rusty_ytdl\"` under [global] in `{}` (when built with `--features rusty-ytdl-backend`).",
+                    auth::config_file_path().display()
+                );
+                println!("Press Enter to exit...");
+                let _ = std::io::stdin().read_line(&mut String::new());
                 return;
             }
         }
@@ -209,13 +269,14 @@ async fn app_start_main(updater_r: Receiver<ManagerMessage>, updater_s: Sender<M
 
     STARTUP_TIME.log("Startup");
 
-    // Spawn the clean task
-    tasks::clean::spawn_clean_task();
-
-    STARTUP_TIME.log("Spawned clean task");
-    // Spawn the database getter task, first so the database is loaded for the other tasks
+    // Spawn the database getter task first so synchronous DATABASE.load() completes
+    // before startup cache eviction or other tasks touch DATABASE.
     tasks::local_musics::spawn_local_musics_task(updater_s.clone());
     STARTUP_TIME.log("Spawned local musics task");
+
+    // Spawn the clean task
+    tasks::clean::spawn_clean_task();
+    STARTUP_TIME.log("Spawned clean task");
     // Spawn the player task
     let (sa, player) = player_system(updater_s.clone());
     // Spawn the downloader system
@@ -223,6 +284,9 @@ async fn app_start_main(updater_r: Receiver<ManagerMessage>, updater_s: Sender<M
     STARTUP_TIME.log("Spawned system task");
     tasks::last_playlist::spawn_last_playlist_task(updater_s.clone());
     STARTUP_TIME.log("Spawned last playlist task");
+    if CONFIG.global.remote_control {
+        remote::spawn_remote_server(sa.clone(), updater_s.clone());
+    }
     // Spawn the API task
     tasks::api::spawn_api_task(updater_s);
     STARTUP_TIME.log("Spawned api task");
@@ -230,6 +294,7 @@ async fn app_start_main(updater_r: Receiver<ManagerMessage>, updater_s: Sender<M
     STARTUP_TIME.log("Running manager");
     let mut manager = Manager::new(sa, player).await;
     manager.run(&updater_r).unwrap();
+    remote::cleanup_control_file();
 }
 
 fn app_start() {
@@ -237,6 +302,7 @@ fn app_start() {
     let updater_s_c = updater_s.clone();
     ctrlc::set_handler(move || {
         info!("CTRL-C received");
+        remote::cleanup_control_file();
         shutdown()
     })
     .expect("Error setting Ctrl-C handler");
