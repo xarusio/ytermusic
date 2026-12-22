@@ -32,6 +32,20 @@ pub struct PlayerState {
     pub soundaction_sender: Sender<SoundAction>,
     pub soundaction_receiver: Receiver<SoundAction>,
     pub stream_error_receiver: Receiver<PlayError>,
+    #[allow(dead_code)]
+    pub repeat_mode: common_structs::RepeatMode,
+    #[allow(dead_code)]
+    pub shuffle_enabled: bool,
+    #[allow(dead_code)]
+    pub autoplay_enabled: bool,
+    #[allow(dead_code)]
+    pub playlist_name: Option<String>,
+    #[allow(dead_code)]
+    pub liked_status: HashMap<String, ytpapi2::LikeStatus>,
+    #[allow(dead_code)]
+    pub queue_filter: String,
+    #[allow(dead_code)]
+    pub filtering_queue: bool,
     last_download_list: Vec<String>,
     /// Last song started from its partial download, so it isn't restarted.
     streamed: Option<String>,
@@ -70,6 +84,13 @@ impl PlayerState {
             list: Vec::new(),
             current: 0,
             rtcurrent: None,
+            repeat_mode: common_structs::RepeatMode::default(),
+            shuffle_enabled: false,
+            autoplay_enabled: CONFIG.global.autoplay,
+            playlist_name: None,
+            liked_status: HashMap::new(),
+            queue_filter: String::new(),
+            filtering_queue: false,
             last_download_list: Vec::new(),
             streamed: None,
         }
@@ -106,6 +127,22 @@ impl PlayerState {
             .map(|x| self.music_status.get(&x.video_id) == Some(&MusicDownloadStatus::Downloaded))
             .unwrap_or(false)
     }
+
+    #[allow(dead_code)]
+    pub fn is_buffering_current(&self) -> bool {
+        if !self.sink.is_finished() {
+            return false;
+        }
+        self.current().is_some_and(|x| {
+            matches!(
+                self.music_status.get(&x.video_id),
+                Some(MusicDownloadStatus::NotDownloaded | MusicDownloadStatus::Downloading(_))
+            )
+        })
+    }
+
+    #[allow(dead_code)]
+    pub fn save_session(&self) {}
 
     pub fn update(&mut self) {
         PLAYER_RUNNING.store(self.current().is_some(), Ordering::SeqCst);

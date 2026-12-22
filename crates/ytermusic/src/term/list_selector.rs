@@ -69,6 +69,31 @@ impl ListSelector {
         self.scroll_position = position.min(self.list_size.saturating_sub(1));
     }
 
+    #[allow(dead_code)]
+    pub fn scroll_position(&self) -> usize {
+        self.scroll_position
+    }
+
+    #[allow(dead_code)]
+    pub fn page_up(&mut self, step: usize) {
+        self.scroll_to(self.scroll_position.saturating_sub(step.max(1)));
+    }
+
+    #[allow(dead_code)]
+    pub fn page_down(&mut self, step: usize) {
+        self.scroll_to(self.scroll_position.saturating_add(step.max(1)));
+    }
+
+    #[allow(dead_code)]
+    pub fn scroll_home(&mut self) {
+        self.scroll_to(0);
+    }
+
+    #[allow(dead_code)]
+    pub fn scroll_end(&mut self) {
+        self.scroll_to(self.list_size.saturating_sub(1));
+    }
+
     pub fn select(&self) -> Option<usize> {
         if self.current_position < self.list_size {
             Some(self.current_position)

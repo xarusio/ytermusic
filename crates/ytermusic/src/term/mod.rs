@@ -2,6 +2,7 @@ pub mod device_lost;
 pub mod item_list;
 pub mod list_selector;
 pub mod music_player;
+pub mod overlays;
 pub mod playlist;
 pub mod playlist_view;
 pub mod search;
@@ -40,6 +41,14 @@ pub trait Screen {
     fn handle_global_message(&mut self, message: ManagerMessage) -> EventResponse;
     fn close(&mut self, new_screen: Screens) -> EventResponse;
     fn open(&mut self) -> EventResponse;
+    #[allow(dead_code)]
+    fn footer_hints(&self) -> String {
+        String::new()
+    }
+    #[allow(dead_code)]
+    fn is_text_input_active(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +59,7 @@ pub enum EventResponse {
 
 // A message that can be sent to the manager
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum ManagerMessage {
     Error(String, Box<Option<ManagerMessage>>),
     PassTo(Screens, Box<ManagerMessage>),
@@ -62,6 +72,24 @@ pub enum ManagerMessage {
     RestartPlayer,
     Quit,
     AddElementToChooser((String, Vec<YoutubeMusicVideoRef>)),
+    Toast(String),
+    AuthError(String),
+    Relogin,
+    OpenLyricsLoading {
+        title: String,
+        author: String,
+    },
+    ShowLyrics {
+        title: String,
+        author: String,
+        lyrics: Option<ytpapi2::Lyrics>,
+        error: Option<String>,
+    },
+    OpenAudioDevicePicker,
+    OpenAddToPlaylist(YoutubeMusicVideoRef),
+    OpenConfirmDeleteCache(YoutubeMusicVideoRef),
+    AddSessionResumeToChooser(database::SessionState),
+    SetApiStatus(String),
 }
 
 impl ManagerMessage {
@@ -174,6 +202,16 @@ impl Manager {
                 self.chooser.goto = e;
                 self.set_current_screen(Screens::Playlist);
             }
+            ManagerMessage::Toast(_)
+            | ManagerMessage::AuthError(_)
+            | ManagerMessage::Relogin
+            | ManagerMessage::OpenLyricsLoading { .. }
+            | ManagerMessage::ShowLyrics { .. }
+            | ManagerMessage::OpenAudioDevicePicker
+            | ManagerMessage::OpenAddToPlaylist(_)
+            | ManagerMessage::OpenConfirmDeleteCache(_)
+            | ManagerMessage::AddSessionResumeToChooser(_)
+            | ManagerMessage::SetApiStatus(_) => {}
             e => {
                 return self.handle_manager_message(ManagerMessage::PassTo(
                     Screens::DeviceLost,
@@ -265,6 +303,18 @@ impl Manager {
 }
 
 // UTILS SECTION TO SPLIT THE TERMINAL INTO DIFFERENT PARTS
+
+#[allow(dead_code)]
+pub fn screen_area(total: Rect) -> Rect {
+    if crate::consts::CONFIG.player.show_footer_hints && total.height >= 6 {
+        Rect {
+            height: total.height - 1,
+            ..total
+        }
+    } else {
+        total
+    }
+}
 
 pub fn split_y_start(f: Rect, start_size: u16) -> [Rect; 2] {
     let mut rectlistvol = f;

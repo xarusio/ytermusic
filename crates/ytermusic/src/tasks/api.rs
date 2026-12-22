@@ -208,3 +208,40 @@ fn spawn_browse_playlist_task(
         drop(guard);
     });
 }
+
+#[allow(dead_code)]
+pub static EDITABLE_PLAYLISTS: Lazy<std::sync::RwLock<Vec<YoutubeMusicPlaylistRef>>> =
+    Lazy::new(|| std::sync::RwLock::new(Vec::new()));
+
+#[allow(dead_code, unused_variables)]
+pub fn retry_api_connection(updater_s: Sender<ManagerMessage>) {}
+
+#[allow(dead_code, unused_variables)]
+pub fn spawn_rate_song(
+    video: ytpapi2::YoutubeMusicVideoRef,
+    status: ytpapi2::LikeStatus,
+    updater_s: Sender<ManagerMessage>,
+    action_sender: Sender<crate::structures::sound_action::SoundAction>,
+) {
+}
+
+#[allow(dead_code, unused_variables)]
+pub fn spawn_fetch_lyrics(video: ytpapi2::YoutubeMusicVideoRef, updater_s: Sender<ManagerMessage>) {
+}
+
+#[allow(dead_code, unused_variables)]
+pub fn spawn_fetch_radio(
+    video: ytpapi2::YoutubeMusicVideoRef,
+    updater_s: Sender<ManagerMessage>,
+    action_sender: Sender<crate::structures::sound_action::SoundAction>,
+    announce: bool,
+) {
+}
+
+#[allow(dead_code, unused_variables)]
+pub fn spawn_add_to_playlist(
+    playlist: YoutubeMusicPlaylistRef,
+    video: ytpapi2::YoutubeMusicVideoRef,
+    updater_s: Sender<ManagerMessage>,
+) {
+}

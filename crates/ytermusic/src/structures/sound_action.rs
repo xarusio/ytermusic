@@ -14,11 +14,14 @@ use crate::{
 
 /// Actions that can be sent to the player from other services
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum SoundAction {
     /// Set the volume of the player to the given value
     SetVolume(f32),
     Cleanup,
     PlayPause,
+    Play,
+    Pause,
     RestartPlayer,
     Plus,
     Minus,
@@ -33,6 +36,27 @@ pub enum SoundAction {
     DeleteVideoUnary,
     ReplaceQueue(Vec<YoutubeMusicVideoRef>),
     VideoStatusUpdate(String, MusicDownloadStatus),
+    ToggleMute,
+    ToggleShuffle,
+    CycleRepeat,
+    ToggleAutoplay,
+    RemoveFromQueue,
+    DeleteFromCache(YoutubeMusicVideoRef),
+    MoveQueueItem(isize),
+    PlayNext(YoutubeMusicVideoRef),
+    AppendToQueue(YoutubeMusicVideoRef),
+    PlayNow(YoutubeMusicVideoRef),
+    PlayPlaylistAt {
+        name: String,
+        videos: Vec<YoutubeMusicVideoRef>,
+        start_index: usize,
+        seek_secs: Option<u64>,
+    },
+    RestoreSession(database::SessionState),
+    SwitchAudioDevice(Option<String>),
+    AppendRadioTracks(Vec<YoutubeMusicVideoRef>),
+    SetTrackLike(String, ytpapi2::LikeStatus),
+    SaveSession,
 }
 
 impl SoundAction {
@@ -175,6 +199,24 @@ impl SoundAction {
                 Self::AddVideosToQueue(videos).apply_sound_action(player);
                 Self::Next(1).apply_sound_action(player);
             }
+            Self::Play
+            | Self::Pause
+            | Self::ToggleMute
+            | Self::ToggleShuffle
+            | Self::CycleRepeat
+            | Self::ToggleAutoplay
+            | Self::RemoveFromQueue
+            | Self::DeleteFromCache(_)
+            | Self::MoveQueueItem(_)
+            | Self::PlayNext(_)
+            | Self::AppendToQueue(_)
+            | Self::PlayNow(_)
+            | Self::PlayPlaylistAt { .. }
+            | Self::RestoreSession(_)
+            | Self::SwitchAudioDevice(_)
+            | Self::AppendRadioTracks(_)
+            | Self::SetTrackLike(_, _)
+            | Self::SaveSession => {}
         }
     }
 }

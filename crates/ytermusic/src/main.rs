@@ -20,6 +20,7 @@ mod config;
 mod consts;
 mod database;
 mod errors;
+mod remote;
 mod shutdown;
 mod structures;
 mod systems;
